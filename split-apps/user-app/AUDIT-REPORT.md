@@ -26,7 +26,7 @@ The most dangerous finding is a **duplicate Supabase project URL** across config
 | Framework | Expo SDK ~54, React 19.1.0, React Native 0.81.5 |
 | Routing | Expo Router ~6.0.23 (typed routes enabled) |
 | Language | TypeScript ~5.9.2 |
-| Backend/DB | Supabase (URL: `ujunohfpcmjywsblsoel.supabase.co`) |
+| Backend/DB | Supabase (URL: `otcfegjzfipuyripbpjk.supabase.co`) |
 | Auth | Supabase Auth, expo-secure-store, expo-crypto (SHA-256 for PINs) |
 | State | React useState/useCallback, zustand (available but underused), `@tanstack/react-query` (installed but NOT used) |
 | Data Fetching | Manual `useCallback` + `useState` patterns — no React Query integration |
@@ -46,8 +46,8 @@ The most dangerous finding is a **duplicate Supabase project URL** across config
 **Files:** `app.config.js:6-8`, `lib/supabase.ts:6-7`
 
 ```
-app.config.js:    'https://ujunohfpcmjywsblsoel.supabase.co'
-lib/supabase.ts:  'https://gghqurnamjdxoriuuopf.supabase.co'  (fallback)
+app.config.js:    'https://otcfegjzfipuyripbpjk.supabase.co'
+lib/supabase.ts:  'https://otcfegjzfipuyripbpjk.supabase.co'  (fallback)
 ```
 
 These are **two entirely different Supabase projects**. The `app.config.js` URL is used as the `EXPO_PUBLIC_SUPABASE_URL` environment variable at build time, which `lib/supabase.ts` then reads via `process.env.EXPO_PUBLIC_SUPABASE_URL`. However, when the env var is missing (e.g., during EAS builds without `.env`), the **fallback URLs differ** — `app.config.js` falls back to one project, while `lib/supabase.ts` falls back to another.

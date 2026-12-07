@@ -2,7 +2,7 @@
 const nextConfig = {
   reactStrictMode: true,
   images: {
-    domains: ['gghqurnamjdxoriuuopf.supabase.co'],
+    domains: ['otcfegjzfipuyripbpjk.supabase.co'],
   },
 };
 

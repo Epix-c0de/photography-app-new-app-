@@ -8,8 +8,8 @@ const GradientBackground = () => (
     <div className="absolute inset-0 bg-gradient-to-br from-black via-gray-900 to-black" />
 );
 
-const SUPABASE_URL = 'https://gghqurnamjdxoriuuopf.supabase.co';
-const SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImdnaHF1cm5hbWpkeG9yaXV1b3BmIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzYzNTI4MDEsImV4cCI6MjA5MTkyODgwMX0.VXEMNxA70znWq0dVK3hEkWhG8u5JVu0Z3-xLM3qQYuc';
+const SUPABASE_URL = 'https://otcfegjzfipuyripbpjk.supabase.co';
+const SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im90Y2ZlZ2p6ZmlwdXlyaXBicGprIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYzMDY4MzMsImV4cCI6MjExMTg4MjgzM30.eL-mz6P_QxABna9cr0fXNazocVBLcLe3w3Zr9nzjyCA';
 
 export default function AnnouncementSharePage() {
     const params = useParams();

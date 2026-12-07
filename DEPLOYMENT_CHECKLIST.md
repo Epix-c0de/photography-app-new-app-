@@ -51,19 +51,19 @@ Ensure all `.env` files are configured:
 
 **Super Admin Dashboard** (`.env.local`):
 ```env
-NEXT_PUBLIC_SUPABASE_URL=https://gghqurnamjdxoriuuopf.supabase.co
+NEXT_PUBLIC_SUPABASE_URL=https://otcfegjzfipuyripbpjk.supabase.co
 NEXT_PUBLIC_SUPABASE_ANON_KEY=your_anon_key
 ```
 
 **Admin App** (`split-apps/admin-app/.env`):
 ```env
-EXPO_PUBLIC_SUPABASE_URL=https://gghqurnamjdxoriuuopf.supabase.co
+EXPO_PUBLIC_SUPABASE_URL=https://otcfegjzfipuyripbpjk.supabase.co
 EXPO_PUBLIC_SUPABASE_ANON_KEY=your_anon_key
 ```
 
 **User App** (`split-apps/user-app/.env`):
 ```env
-EXPO_PUBLIC_SUPABASE_URL=https://gghqurnamjdxoriuuopf.supabase.co
+EXPO_PUBLIC_SUPABASE_URL=https://otcfegjzfipuyripbpjk.supabase.co
 EXPO_PUBLIC_SUPABASE_ANON_KEY=your_anon_key
 ```
 

@@ -119,7 +119,7 @@ BEGIN
   );
   
   -- Return the public URL
-  RETURN 'https://ujunohfpcmjywsblsoel.supabase.co/storage/v1/object/public/package-images/' || file_path;
+  RETURN 'https://otcfegjzfipuyripbpjk.supabase.co/storage/v1/object/public/package-images/' || file_path;
 END;
 $$;
 
@@ -134,7 +134,7 @@ SELECT
   p.cover_image_url,
   CASE 
     WHEN p.cover_image_url IS NOT NULL THEN
-      'https://ujunohfpcmjywsblsoel.supabase.co/storage/v1/object/public/package-images/' || p.cover_image_url
+      'https://otcfegjzfipuyripbpjk.supabase.co/storage/v1/object/public/package-images/' || p.cover_image_url
     ELSE NULL
   END as full_image_url
 FROM public.packages p

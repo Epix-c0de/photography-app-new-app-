@@ -244,7 +244,7 @@ photographerTag: {
 1. **Apply Migration**:
    ```bash
    # User will run this manually
-   psql -h gghqurnamjdxoriuuopf.supabase.co -U postgres -d postgres -f supabase/migrations/20260602000001_privacy_and_tagging.sql
+   psql -h otcfegjzfipuyripbpjk.supabase.co -U postgres -d postgres -f supabase/migrations/20260602000001_privacy_and_tagging.sql
    ```
 
 2. **Test All Features**: Follow testing checklist above

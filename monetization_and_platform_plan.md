@@ -1,7 +1,7 @@
 # Epix Visuals Studios — Monetization & Platform Expansion Plan
 
 > **Project:** Epix Visuals Studios Photography SaaS  
-> **Supabase Project:** `gghqurnamjdxoriuuopf`  
+> **Supabase Project:** `otcfegjzfipuyripbpjk`  
 > **Super Admin:** `epixshots002@gmail.com` (lifetime free access)  
 > **Date:** May 2026
 

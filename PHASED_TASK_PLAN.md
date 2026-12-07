@@ -1,7 +1,7 @@
 # Epix Visuals — Phased Development Plan
 
 **Project:** Epix Visuals Photography Platform  
-**Supabase:** `gghqurnamjdxoriuuopf`  
+**Supabase:** `otcfegjzfipuyripbpjk`  
 **Deep Link:** `epix-visuals` / `epix-visuals-admin`  
 **Last Updated:** July 16, 2026
 

@@ -1,7 +1,7 @@
 # Epix Visuals - Comprehensive Task Tracker
 
 **Last Updated:** July 16, 2026  
-**Supabase Project:** `gghqurnamjdxoriuuopf`  
+**Supabase Project:** `otcfegjzfipuyripbpjk`  
 **Deep Link Scheme:** `epix-visuals` / `epix-visuals-admin`
 
 ---

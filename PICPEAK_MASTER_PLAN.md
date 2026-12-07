@@ -116,7 +116,7 @@ photography-app-new-app-/
 | S4 | **Unauthenticated `POST /api/send` and `/api/broadcast`** (SMS/WhatsApp spam vector) + `cors()` wide open | `whatsapp-bot/src/api/routes.ts`, `src/index.ts:14` |
 | S5 | **APK API routes construct service-role client with no auth check** (`latest`, `list`, `version-config`) | `super-admin-dashboard/src/app/api/apk/*/route.ts` |
 | S6 | **Hardcoded admin bootstrap credentials** `admin@lexnart.com` / `admin1234`, prints password | `scripts/create_admin.js` (+ duplicates in both split-apps) |
-| S7 | **Two different Supabase projects hardcoded**: `ujunohfpcmjywsblsoel` (mobile) vs `gghqurnamjdxoriuuopf` (all web dashboards) — is this intentional split or drift? Must reconcile before any bridge | `app.config.js:8` vs `photographer-dashboard/src/lib/supabase.ts:3` |
+| S7 | **Two different Supabase projects hardcoded**: `otcfegjzfipuyripbpjk` (mobile) vs `otcfegjzfipuyripbpjk` (all web dashboards) — is this intentional split or drift? Must reconcile before any bridge | `app.config.js:8` vs `photographer-dashboard/src/lib/supabase.ts:3` |
 | S8 | Supabase URL + anon JWT hardcoded inline in 6+ files; `SUPABASE_SERVICE_ROLE_KEY` client imported without `server-only` guard | see scan; anon key is public-by-design but must come from env |
 | S9 | Never unlock galleries from an M-Pesa callback alone — add server-side status query, dedupe `CheckoutRequestID`, store raw callbacks | `mpesa-callback`, `payment_callback` |
 | S10 | Until-change needs OTP + waiting period + alert (fraud control from plan) | super-admin settings |

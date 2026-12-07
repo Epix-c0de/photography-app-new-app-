@@ -137,7 +137,7 @@ Client Receives Gallery
 All systems share:
 
 - **Single identity system** (Supabase Auth)
-- **Same Supabase project** (`gghqurnamjdxoriuuopf.supabase.co`)
+- **Same Supabase project** (`otcfegjzfipuyripbpjk.supabase.co`)
 - **Platform settings** (`platform_settings` table)
 - **User profiles** (`user_profiles` table)
 

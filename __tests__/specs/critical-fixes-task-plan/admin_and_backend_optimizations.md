@@ -1,7 +1,7 @@
 # Admin App & Backend — Full Audit & Optimization Report
 
 > **Project:** Epix Visuals Studios Photography App  
-> **Supabase Project:** `gghqurnamjdxoriuuopf`  
+> **Supabase Project:** `otcfegjzfipuyripbpjk`  
 > **Date:** May 2026  
 > **Scope:** Admin app screens, backend services, payment flows, upgrade recommendations
 
@@ -477,7 +477,7 @@ The `PaymentModal` supports three payment paths:
 
 ## 5. Edge Functions Audit
 
-**Deployed to:** `gghqurnamjdxoriuuopf` (37 functions deployed)
+**Deployed to:** `otcfegjzfipuyripbpjk` (37 functions deployed)
 
 | Function | Purpose | Status | Issues |
 |----------|---------|--------|--------|

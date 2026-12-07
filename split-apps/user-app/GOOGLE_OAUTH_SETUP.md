@@ -28,7 +28,7 @@ This is the "master" ID that Supabase uses to talk to Google's backend. **Supaba
 1. In the same **Credentials** page, click **Create Credentials > OAuth client ID** again.
 2. Select **Application type: Web application**.
 3. Name it "Supabase Backend".
-4. (Optional) Under **Authorized redirect URIs**, add your Supabase Auth URL if prompted (e.g., `https://ujunohfpcmjywsblsoel.supabase.co/auth/v1/callback`).
+4. (Optional) Under **Authorized redirect URIs**, add your Supabase Auth URL if prompted (e.g., `https://otcfegjzfipuyripbpjk.supabase.co/auth/v1/callback`).
 5. Click **Create**.
 6. **Save the Client ID and Client Secret.** These are what you will put in Supabase.
 
