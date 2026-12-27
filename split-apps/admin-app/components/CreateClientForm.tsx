@@ -100,11 +100,11 @@ export default function CreateClientForm({ onClose, onSuccess }: CreateClientFor
 
   const checkDuplicateMobileNumber = async (mobile: string): Promise<boolean> => {
     try {
-      // Check both `phone` and `mobile_number` columns for compatibility
+      // clients.phone is the only phone column in the live schema.
       const { data, error } = await supabase
         .from('clients')
         .select('id, name')
-        .or(`phone.eq.${mobile.trim()},mobile_number.eq.${mobile.trim()}`)
+        .eq('phone', mobile.trim())
         .eq('owner_admin_id', user?.id)
         .limit(1);
 

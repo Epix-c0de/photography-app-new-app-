@@ -3,6 +3,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
 import { supabase } from '@/lib/supabase';
+import { UpdateAlert } from '@/components/UpdateAlert';
 
 export default function SuperAdminOverview() {
   const [loading, setLoading] = useState(true);
@@ -78,6 +79,7 @@ export default function SuperAdminOverview() {
 
   return (
     <div className="space-y-8">
+      <UpdateAlert />
       <div>
         <h1 className="text-3xl font-black">Platform Overview</h1>
         <p className="text-gray-400 mt-1">Real-time platform health and revenue</p>

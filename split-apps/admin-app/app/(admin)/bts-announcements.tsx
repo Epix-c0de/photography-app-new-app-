@@ -301,13 +301,14 @@ export default function AdminBtsAnnouncementsScreen() {
       const { data: newPost, error: dbErr } = await supabase.from('bts_posts').insert({
         created_by: user.id,
         admin_id: user.id,
+        owner_admin_id: user.id,
         media_url: publicUrl,
         media_type: inferMediaType(btsPicked),
         video_thumbnail_url: thumbnailUrl,
         title: btsTitle || 'Untitled BTS',
         category: btsCategory,
         visibility: btsVisibility,
-        expires_at: btsExpiryDays ? daysToExpiryIso(Number(btsExpiryDays)) : null,
+        expires_at: btsExpiryDays ? daysToExpiryIso(Number(btsExpiryDays)) : new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString(),
         scheduled_for: btsScheduledFor && !isNaN(new Date(btsScheduledFor).getTime()) ? new Date(btsScheduledFor).toISOString() : null,
         music_url: musicPublicUrl,
         has_music: !!musicPublicUrl,
@@ -360,6 +361,7 @@ export default function AdminBtsAnnouncementsScreen() {
 
       const { data: newAnn, error: dbErr } = await supabase.from('announcements').insert({
         created_by: user.id,
+        admin_id: user.id,
         owner_admin_id: user.id,
         title: annTitle || 'Untitled Announcement',
         description: annDescription,

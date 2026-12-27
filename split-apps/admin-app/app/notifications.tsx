@@ -101,7 +101,7 @@ export default function NotificationsScreen() {
     try {
       setNotifs(prev => prev.map(n => n.id === id ? { ...n, read: true } : n));
       // Permanently mark as read in database
-      const payload: Record<string, any> = { read: true, is_read: true, read_at: new Date().toISOString() };
+      const payload: Record<string, any> = { read: true, is_read: true };
       const { error } = await supabase
         .from('notifications')
         .update(payload)
@@ -177,7 +177,7 @@ export default function NotificationsScreen() {
       setNotifs(prev => prev.map(n => ({ ...n, read: true })));
       
       if (!user) return;
-      const payload: Record<string, any> = { read: true, is_read: true, read_at: new Date().toISOString() };
+      const payload: Record<string, any> = { read: true, is_read: true };
       const { error } = await supabase
         .from('notifications')
         .update(payload)

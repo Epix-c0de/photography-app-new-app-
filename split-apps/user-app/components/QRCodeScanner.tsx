@@ -148,11 +148,10 @@ export default function QRCodeScanner({ onClose, onSuccess }: QRCodeScannerProps
     }
 
     try {
-      // Call assignment RPC with assigned_via='qr_scan'
+      // assign_client_to_photographer(p_client_id, p_photographer_code)
       const { data, error } = await supabase.rpc('assign_client_to_photographer', {
         p_client_id: user.id,
         p_photographer_code: photographerCode,
-        p_assigned_via: 'qr_scan',
       });
 
       if (error) {

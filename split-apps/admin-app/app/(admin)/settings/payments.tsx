@@ -167,21 +167,45 @@ export default function UnifiedPaymentsScreen() {
   }, [user?.id]);
 
   const loadTransactions = useCallback(async () => {
+    if (!user?.id) return;
     try {
+      // Shared ledger with the PicPeak dashboard.
       const { data, error } = await supabase
-        .from('mpesa_transactions')
-        .select(`
-          *,
-          galleries(name),
-          user_profiles!mpesa_transactions_client_id_fkey(full_name)
-        `)
+        .from('transactions')
+        .select('*, clients(id,name,user_id)')
+        .eq('owner_admin_id', user.id)
         .order('created_at', { ascending: false });
       if (error) throw error;
-      setTransactions((data as any) || []);
+
+      const clientIds = Array.from(new Set((data || []).map((t: any) => t.client_id).filter(Boolean)));
+      const galleryByClient = new Map<string, string>();
+      if (clientIds.length > 0) {
+        const { data: galleryRows } = await supabase
+          .from('galleries')
+          .select('name,client_id')
+          .in('client_id', clientIds);
+        (galleryRows || []).forEach((g: any) => {
+          if (g.client_id && !galleryByClient.has(g.client_id)) galleryByClient.set(g.client_id, g.name);
+        });
+      }
+
+      const mapped = (data || []).map((t: any) => ({
+        id: t.id,
+        gallery_id: '',
+        client_id: t.client_id,
+        phone_number: t.phone_number,
+        amount: t.amount,
+        status: t.status,
+        mpesa_receipt: t.mpesa_receipt_number || null,
+        created_at: t.created_at,
+        galleries: { name: galleryByClient.get(t.client_id) || 'Gallery Deleted' },
+        user_profiles: { full_name: t.clients?.name || 'Unknown Client' },
+      }));
+      setTransactions(mapped as any);
     } catch (e) {
       console.error('Error fetching transactions:', e);
     }
-  }, []);
+  }, [user?.id]);
 
   const loadManualPayments = useCallback(async () => {
     if (!user?.id) return;
@@ -202,34 +226,55 @@ export default function UnifiedPaymentsScreen() {
     if (!user?.id) return;
     try {
       const { data, error } = await supabase
-        .from('mpesa_messages')
-        .select('*')
-        .eq('admin_id', user.id)
+        .from('transactions')
+        .select('*, clients(id,name,user_id,phone)')
+        .eq('owner_admin_id', user.id)
         .order('created_at', { ascending: false });
       if (error) throw error;
-      const messagesWithDetails = await Promise.all(
-        (data || []).map(async (msg) => {
-          let u = null;
-          let g = null;
-          if (msg.user_id) {
-            const { data: ud } = await supabase
-              .from('user_profiles')
-              .select('id, email, name')
-              .eq('id', msg.user_id)
-              .maybeSingle();
-            u = ud;
-          }
-          if (msg.gallery_id) {
-            const { data: gd } = await supabase
-              .from('galleries')
-              .select('id, title, access_code')
-              .eq('id', msg.gallery_id)
-              .maybeSingle();
-            g = gd;
-          }
-          return { ...msg, user: u, gallery: g } as MpesaMessage;
-        })
-      );
+
+      const clientIds = Array.from(new Set((data || []).map((t: any) => t.client_id).filter(Boolean)));
+      const galleryByClient = new Map<string, any>();
+      if (clientIds.length > 0) {
+        const { data: galleryRows } = await supabase
+          .from('galleries')
+          .select('id,name,access_code,client_id')
+          .in('client_id', clientIds);
+        (galleryRows || []).forEach((g: any) => {
+          if (g.client_id && !galleryByClient.has(g.client_id)) galleryByClient.set(g.client_id, g);
+        });
+      }
+
+      const userIds = Array.from(new Set((data || []).map((t: any) => t.clients?.user_id).filter(Boolean)));
+      const profilesById = new Map<string, any>();
+      if (userIds.length > 0) {
+        const { data: rows } = await supabase
+          .from('user_profiles')
+          .select('id, email, name')
+          .in('id', userIds);
+        (rows || []).forEach((p: any) => profilesById.set(p.id, p));
+      }
+
+      const messagesWithDetails = (data || []).map((t: any) => {
+        const client = t.clients || null;
+        const gallery = galleryByClient.get(t.client_id) || null;
+        return {
+          ...t,
+          id: t.id,
+          user_id: client?.user_id || null,
+          admin_id: t.owner_admin_id,
+          gallery_id: gallery?.id || null,
+          booking_id: t.booking_id || null,
+          amount: t.amount,
+          mpesa_code: t.mpesa_receipt_number || null,
+          mpesa_message: `${t.transaction_type || 'M-Pesa'} payment${t.mpesa_receipt_number ? ` ${t.mpesa_receipt_number}` : ''}`,
+          sender_phone: t.phone_number || null,
+          status: t.status === 'success' ? 'verified' : t.status === 'failed' ? 'rejected' : 'pending',
+          created_at: t.created_at,
+          updated_at: t.updated_at || t.created_at,
+          user: client?.user_id ? profilesById.get(client.user_id) || null : null,
+          gallery: gallery ? { id: gallery.id, title: gallery.name, access_code: gallery.access_code } : null,
+        } as MpesaMessage;
+      });
       setMpesaMessages(messagesWithDetails);
     } catch (e) {
       console.error('Error loading M-Pesa messages:', e);
@@ -354,7 +399,6 @@ export default function UnifiedPaymentsScreen() {
           mpesa_consumer_secret: darajaConsumerSecret,
           mpesa_passkey: darajaPasskey,
           callback_url: darajaCallbackUrl || null,
-          environment: darajaEnvironment,
           is_active: darajaActive,
           updated_at: new Date().toISOString(),
         };
@@ -486,9 +530,10 @@ export default function UnifiedPaymentsScreen() {
             setProcessing(msg.id);
             try {
               const { error } = await supabase
-                .from('mpesa_messages')
-                .update({ status: 'verified', updated_at: new Date().toISOString() })
-                .eq('id', msg.id);
+                .from('transactions')
+                .update({ status: 'success', updated_at: new Date().toISOString() })
+                .eq('id', msg.id)
+                .eq('owner_admin_id', user?.id);
               if (error) throw error;
 
               if (msg.gallery_id) {
@@ -500,7 +545,7 @@ export default function UnifiedPaymentsScreen() {
               if (msg.booking_id) {
                 await supabase
                   .from('bookings')
-                  .update({ status: 'confirmed', payment_status: 'paid' })
+                  .update({ status: 'confirmed' })
                   .eq('id', msg.booking_id);
               }
 
@@ -531,9 +576,10 @@ export default function UnifiedPaymentsScreen() {
             setProcessing(msg.id);
             try {
               const { error } = await supabase
-                .from('mpesa_messages')
-                .update({ status: 'rejected', updated_at: new Date().toISOString() })
-                .eq('id', msg.id);
+                .from('transactions')
+                .update({ status: 'failed', updated_at: new Date().toISOString() })
+                .eq('id', msg.id)
+                .eq('owner_admin_id', user?.id);
               if (error) throw error;
               Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
               Alert.alert('Rejected', 'Payment has been rejected');

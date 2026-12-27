@@ -19,7 +19,7 @@ import { useAuth } from '@/contexts/AuthContext';
 type Message = {
   id: string;
   content: string;
-  sender_role: 'admin' | 'super_admin' | 'master_admin';
+  sender_role: 'photographer' | 'admin' | 'super_admin' | 'master_admin';
   is_read: boolean;
   created_at: string;
   message_type?: 'text' | 'image' | 'file';
@@ -120,7 +120,7 @@ export default function SupportScreen() {
 
       // Count unread from support team
       const unread = msgs.filter(
-        (m: any) => m.sender_role !== 'admin' && !m.is_read
+        (m: any) => m.sender_role !== 'photographer' && m.sender_role !== 'admin' && !m.is_read
       );
       setUnreadCount(unread.length);
 
@@ -133,7 +133,7 @@ export default function SupportScreen() {
 
       // Mark support team messages as read
       const unreadMsgs = msgs.filter(
-        (m: any) => m.sender_role !== 'admin' && !m.is_read
+        (m: any) => m.sender_role !== 'photographer' && m.sender_role !== 'admin' && !m.is_read
       );
       if (unreadMsgs.length > 0) {
         await supabase
@@ -177,7 +177,7 @@ export default function SupportScreen() {
           setMessages((prev) => [...prev, newMsg]);
           setReadReceipts((prev) => ({ ...prev, [newMsg.id]: false }));
 
-          if (newMsg.sender_role !== 'admin') {
+          if (newMsg.sender_role !== 'photographer' && newMsg.sender_role !== 'admin') {
             setUnreadCount((prev) => prev + 1);
           }
         }
@@ -311,7 +311,7 @@ export default function SupportScreen() {
       const { error } = await supabase.from('support_messages').insert({
         photographer_id: user.id,
         content,
-        sender_role: 'admin',
+        sender_role: 'photographer',
         is_read: false,
         message_type: type,
         media_url: urlData?.publicUrl,
@@ -339,7 +339,7 @@ export default function SupportScreen() {
       const { error } = await supabase.from('support_messages').insert({
         photographer_id: user.id,
         content,
-        sender_role: 'admin',
+        sender_role: 'photographer',
         is_read: false,
         message_type: 'text',
         category: selectedCategory,
@@ -387,7 +387,7 @@ export default function SupportScreen() {
 
   // Render message
   const renderMessage = ({ item }: { item: Message }) => {
-    const isMine = item.sender_role === 'admin';
+    const isMine = item.sender_role === 'photographer' || item.sender_role === 'admin';
     const categoryInfo = item.category ? getCategoryInfo(item.category) : null;
     const priorityInfo = item.priority ? getPriorityInfo(item.priority) : null;
     const isRead = readReceipts[item.id] ?? item.is_read;

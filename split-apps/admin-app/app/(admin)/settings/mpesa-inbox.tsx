@@ -49,41 +49,59 @@ export default function MpesaInboxScreen() {
       setLoading(true);
       if (!user?.id) return;
 
+      // Shared ledger: PicPeak dashboard reads/writes `transactions`.
       const { data, error } = await supabase
-        .from('mpesa_messages')
-        .select('*')
-        .eq('admin_id', user.id)
+        .from('transactions')
+        .select('*, clients(id,name,user_id,phone)')
+        .eq('owner_admin_id', user.id)
         .order('created_at', { ascending: false });
 
       if (error) throw error;
-      
-      // Fetch user and gallery details separately
-      const messagesWithDetails = await Promise.all(
-        (data || []).map(async (msg) => {
-          let user = null;
-          let gallery = null;
-          
-          if (msg.user_id) {
-            const { data: userData } = await supabase
-              .from('user_profiles')
-              .select('id, email, name')
-              .eq('id', msg.user_id)
-              .maybeSingle();
-            user = userData;
-          }
-          
-          if (msg.gallery_id) {
-            const { data: galleryData } = await supabase
-              .from('galleries')
-              .select('id, title, access_code')
-              .eq('id', msg.gallery_id)
-              .maybeSingle();
-            gallery = galleryData;
-          }
-          
-          return { ...msg, user, gallery } as MpesaMessage;
-        })
-      );
+
+      const clientIds = Array.from(new Set((data || []).map((t: any) => t.client_id).filter(Boolean)));
+      const galleriesByClient = new Map<string, any>();
+      if (clientIds.length > 0) {
+        const { data: galleryRows } = await supabase
+          .from('galleries')
+          .select('id,name,access_code,client_id')
+          .in('client_id', clientIds);
+        (galleryRows || []).forEach((g: any) => {
+          if (!galleriesByClient.has(g.client_id)) galleriesByClient.set(g.client_id, g);
+        });
+      }
+
+      const userIds = Array.from(new Set((data || []).map((t: any) => t.clients?.user_id).filter(Boolean)));
+      const profilesById = new Map<string, any>();
+      if (userIds.length > 0) {
+        const { data: rows } = await supabase
+          .from('user_profiles')
+          .select('id, email, name')
+          .in('id', userIds);
+        (rows || []).forEach((p: any) => profilesById.set(p.id, p));
+      }
+
+      const messagesWithDetails = (data || []).map((t: any) => {
+        const client = t.clients || null;
+        const gallery = galleriesByClient.get(t.client_id) || null;
+        const mappedStatus = t.status === 'success' ? 'verified' : t.status === 'failed' ? 'rejected' : 'pending';
+        return {
+          ...t,
+          id: t.id,
+          user_id: client?.user_id || null,
+          admin_id: t.owner_admin_id,
+          gallery_id: gallery?.id || null,
+          booking_id: t.booking_id || null,
+          amount: t.amount,
+          mpesa_code: t.mpesa_receipt_number || null,
+          mpesa_message: `${t.transaction_type || 'M-Pesa'} payment${t.mpesa_receipt_number ? ` ${t.mpesa_receipt_number}` : ''}`,
+          sender_phone: t.phone_number || null,
+          status: mappedStatus,
+          created_at: t.created_at,
+          updated_at: t.updated_at || t.created_at,
+          user: client?.user_id ? profilesById.get(client.user_id) || null : null,
+          gallery: gallery ? { id: gallery.id, title: gallery.name, access_code: gallery.access_code } : null,
+        } as MpesaMessage;
+      });
       
       setMessages(messagesWithDetails);
       filterMessages(messagesWithDetails, activeFilter, searchQuery);
@@ -142,11 +160,12 @@ export default function MpesaInboxScreen() {
           onPress: async () => {
             setProcessing(msg.id);
             try {
-              // Update message status
+              // Update shared transaction status
               const { error: updateError } = await supabase
-                .from('mpesa_messages')
-                .update({ status: 'verified', updated_at: new Date().toISOString() })
-                .eq('id', msg.id);
+                .from('transactions')
+                .update({ status: 'success', updated_at: new Date().toISOString() })
+                .eq('id', msg.id)
+                .eq('owner_admin_id', user.id);
 
               if (updateError) throw updateError;
 
@@ -167,7 +186,7 @@ export default function MpesaInboxScreen() {
               if (msg.booking_id) {
                 const { error: bookingError } = await supabase
                   .from('bookings')
-                  .update({ status: 'confirmed', payment_status: 'paid' })
+                  .update({ status: 'confirmed' })
                   .eq('id', msg.booking_id);
 
                 if (bookingError) {
@@ -203,9 +222,10 @@ export default function MpesaInboxScreen() {
             setProcessing(msg.id);
             try {
               const { error } = await supabase
-                .from('mpesa_messages')
-                .update({ status: 'rejected', updated_at: new Date().toISOString() })
-                .eq('id', msg.id);
+                .from('transactions')
+                .update({ status: 'failed', updated_at: new Date().toISOString() })
+                .eq('id', msg.id)
+                .eq('owner_admin_id', user.id);
 
               if (error) throw error;
 

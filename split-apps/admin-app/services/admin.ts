@@ -1095,9 +1095,14 @@ export const AdminService = {
           title: title,
           description: description,
           image_url: publicUrlData.publicUrl,
+          media_url: publicUrlData.publicUrl,
+          media_type: 'image',
           category: 'Gallery',
           is_active: true,
+          is_published: true,
           created_by: user.id,
+          admin_id: user.id,
+          owner_admin_id: user.id,
           cta: 'View Gallery'
         } as any)
         .select()
@@ -1435,6 +1440,8 @@ export const AdminService = {
   notifications: {
     create: async (targetId: string, payload: { type: string; title: string; body: string; data?: any; clientId?: string; galleryId?: string }) => {
       let resolvedUserId: string | null = null;
+      const { data: authData } = await supabase.auth.getUser();
+      const ownerAdminId = authData?.user?.id ?? null;
 
       const { data: clientCheck } = await supabase.from('clients').select('user_id').eq('id', targetId).maybeSingle();
       if (clientCheck && clientCheck.user_id) {
@@ -1454,8 +1461,11 @@ export const AdminService = {
         type: payload.type,
         title: payload.title,
         body: payload.body,
-        data: payload.data ?? null
+        data: payload.data ?? null,
+        read: false,
+        is_read: false
       };
+      if (ownerAdminId) insertPayload.owner_admin_id = ownerAdminId;
 
       if (resolvedUserId) {
         insertPayload.user_id = resolvedUserId;
@@ -1489,12 +1499,17 @@ export const AdminService = {
       if (profileError) throw profileError;
       if (!profiles || profiles.length === 0) return true;
 
+      const { data: authData } = await supabase.auth.getUser();
+      const ownerAdminId = authData?.user?.id ?? null;
       const notifications = profiles.map(p => ({
         user_id: p.id,
         type: payload.type,
         title: payload.title,
         body: payload.body,
-        data: payload.data ?? null
+        data: payload.data ?? null,
+        read: false,
+        is_read: false,
+        ...(ownerAdminId ? { owner_admin_id: ownerAdminId } : {}),
       }));
 
       const { error } = await supabase
@@ -1523,6 +1538,7 @@ export const AdminService = {
           sender_role,
           is_read
         `)
+        .eq('owner_admin_id', user.id)
         .order('created_at', { ascending: false });
 
       if (error) throw error;
@@ -1625,6 +1641,7 @@ export const AdminService = {
       const { data, error } = await supabase
         .from('messages')
         .select('*')
+        .eq('owner_admin_id', user.id)
         .in('client_id', idsToFetch)
         .order('created_at', { ascending: true });
 
@@ -1720,18 +1737,24 @@ export const AdminService = {
       const { data: { user } } = await supabase.auth.getUser();
       if (!user) throw new Error('Not authenticated');
 
+      const mediaUrl = payload.media_urls?.[0] || null;
+      const rawMediaType = payload.media_types?.[0] || null;
+      const mediaType = rawMediaType === 'video' ? 'video' : rawMediaType ? 'image' : null;
       const { data, error } = await supabase
         .from('announcements')
         .insert({
           owner_admin_id: user.id,
+          admin_id: user.id,
+          created_by: user.id,
           title: payload.title,
           content: payload.content,
           description: payload.description || null,
-          media_urls: payload.media_urls || [],
-          media_types: payload.media_types || [],
-          visibility: payload.visibility || 'all',
+          media_url: mediaUrl,
+          image_url: mediaUrl,
+          media_type: mediaType,
+          visibility: payload.visibility === 'all' ? 'global' : 'assigned_only',
           is_active: payload.is_active !== false,
-          is_pinned: false,
+          is_published: payload.is_active !== false,
           expires_at: payload.expires_at || null
         })
         .select()
@@ -1749,7 +1772,7 @@ export const AdminService = {
         .from('announcements')
         .select(`
           *,
-          announcement_comments (id, user_id, content, created_at, user_profiles:user_id (id, name, avatar_url)),
+          announcement_comments (id, client_id, comment, created_at, user_profiles:client_id (id, name, avatar_url)),
           announcement_reactions (id, user_id, reaction_emoji)
         `)
         .eq('owner_admin_id', user.id)
@@ -1802,8 +1825,7 @@ export const AdminService = {
         .from('announcement_comments')
         .select(`
           *,
-          user_profiles:user_id (id, name, avatar_url),
-          admin_replies (id, admin_id, response_text, created_at, user_profiles:admin_id (name))
+          user_profiles:client_id (id, name, avatar_url)
         `)
         .eq('announcement_id', announcementId)
         .order('created_at', { ascending: true });
@@ -1816,12 +1838,21 @@ export const AdminService = {
       const { data: { user } } = await supabase.auth.getUser();
       if (!user) throw new Error('Not authenticated');
 
+      const { data: parent, error: parentError } = await supabase
+        .from('announcement_comments')
+        .select('announcement_id')
+        .eq('id', commentId)
+        .single();
+      if (parentError) throw parentError;
+
       const { data, error } = await supabase
-        .from('admin_replies')
+        .from('announcement_comments')
         .insert({
-          comment_id: commentId,
-          admin_id: user.id,
-          response_text: responseText
+          announcement_id: parent.announcement_id,
+          parent_comment_id: commentId,
+          client_id: user.id,
+          comment: responseText,
+          is_admin_reply: true
         })
         .select()
         .single();
@@ -1902,19 +1933,21 @@ export const AdminService = {
       const { data: { user } } = await supabase.auth.getUser();
       if (!user) throw new Error('Not authenticated');
 
+      const mediaUrl = payload.media_urls?.[0] || null;
       const { data, error } = await supabase
         .from('portfolio_items')
         .insert({
+          admin_id: user.id,
           owner_admin_id: user.id,
           created_by: user.id,
           title: payload.title,
           description: payload.description || null,
-          content_type: payload.content_type,
-          category: payload.category || null,
-          media_urls: payload.media_urls,
-          media_types: payload.media_types,
+          category: payload.category || 'Other',
+          photo_url: mediaUrl,
+          media_url: mediaUrl,
+          images: payload.media_urls,
           is_featured: payload.is_featured || false,
-          is_public: payload.is_public !== false
+          is_active: payload.is_public !== false
         })
         .select()
         .single();
@@ -1945,7 +1978,7 @@ export const AdminService = {
         .from('portfolio_items')
         .select('*')
         .eq('owner_admin_id', user.id)
-        .eq('content_type', contentType)
+        .eq('is_active', true)
         .order('created_at', { ascending: false });
 
       if (error) throw error;

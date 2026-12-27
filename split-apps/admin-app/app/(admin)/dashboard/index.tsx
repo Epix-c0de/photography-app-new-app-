@@ -92,16 +92,18 @@ export default function DashboardScreen() {
         .from('clients')
         .select('user_id')
         .eq('owner_admin_id', user.id);
-      const adminUserIds = (adminClients || []).map(c => c.user_id).filter(Boolean);
+      const adminUserIds = (adminClients || [])
+        .map((c: any) => c.user_id)
+        .filter((id: any): id is string => typeof id === 'string' && id.length > 0);
 
       // Fetch recent activity in parallel — scoped to this admin
       const [galleriesRes, bookingsRes, messagesRes, reviewsRes] = await Promise.allSettled([
         supabase.from('galleries').select('id, name, created_at, client_id').eq('owner_admin_id', user.id).order('created_at', { ascending: false }).limit(3),
         adminUserIds.length > 0
-          ? supabase.from('bookings').select('id, title, event_date, created_at, status').in('user_id', adminUserIds).order('created_at', { ascending: false }).limit(3)
+          ? supabase.from('bookings').select('id, shoot_type, date, time, created_at, status').in('user_id', adminUserIds).order('created_at', { ascending: false }).limit(3)
           : Promise.resolve({ data: [], error: null }),
         supabase.from('messages').select('id, content, created_at, sender_role, client_id, is_read').eq('owner_admin_id', user.id).order('created_at', { ascending: false }).limit(5),
-        supabase.from('reviews').select('id, rating, review_text, created_at, clients(name)').eq('photographer_id', user.id).order('created_at', { ascending: false }).limit(3),
+        supabase.from('reviews').select('id, rating, review_text, created_at, client_id').eq('photographer_id', user.id).order('created_at', { ascending: false }).limit(3),
       ]);
 
       // Count unread messages
@@ -131,8 +133,8 @@ export default function DashboardScreen() {
           activities.push({
             id: `booking-${b.id}`,
             type: 'booking',
-            title: b.title || 'New booking',
-            subtitle: `${b.status || 'pending'} · ${b.event_date ? new Date(b.event_date).toLocaleDateString() : ''}`,
+            title: b.shoot_type || 'New booking',
+            subtitle: `${b.status || 'pending'} · ${b.date ? new Date(b.date).toLocaleDateString() : ''}`,
             time: b.created_at,
             icon: <Calendar size={16} color="#3B82F6" />,
             color: '#3B82F6',
@@ -155,11 +157,18 @@ export default function DashboardScreen() {
       }
 
       if (reviewsRes.status === 'fulfilled') {
-        (reviewsRes.value.data || []).forEach((r: any) => {
+        const revRows = reviewsRes.value.data || [];
+        const revClientIds = [...new Set(revRows.map((r: any) => r.client_id).filter(Boolean))];
+        const reviewClientNames: Record<string, string> = {};
+        if (revClientIds.length > 0) {
+          const { data: revClients } = await supabase.from('clients').select('id, name').in('id', revClientIds);
+          (revClients || []).forEach((c: any) => { reviewClientNames[c.id] = c.name; });
+        }
+        revRows.forEach((r: any) => {
           activities.push({
             id: `review-${r.id}`,
             type: 'review',
-            title: `${r.rating}-star review from ${r.clients?.name || 'Anonymous'}`,
+            title: `${r.rating}-star review from ${reviewClientNames[r.client_id] || 'Anonymous'}`,
             subtitle: r.review_text?.substring(0, 50) + (r.review_text?.length > 50 ? '...' : ''),
             time: r.created_at,
             icon: <Star size={16} color="#F59E0B" />,

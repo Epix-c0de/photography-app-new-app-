@@ -116,14 +116,16 @@ export default function SplashScreen() {
             })
             .catch((err: any) => console.warn('[Splash] Phone link error:', err));
 
-          // Also attempt legacy auto-assign
-          (supabase.rpc as any)('auto_assign_on_login', { p_mobile_number: phone })
-            .then(({ data, error }: any) => {
-              if (!error && data?.auto_assigned) {
-                Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-              }
-            })
-            .catch((err: any) => console.warn('[Splash] Auto-assign error:', err));
+          // Also attempt legacy auto-assign (requires both user id and phone)
+          if (user?.id) {
+            (supabase.rpc as any)('auto_assign_on_login', { p_user_id: user.id, p_mobile_number: phone })
+              .then(({ data, error }: any) => {
+                if (!error && data?.auto_assigned) {
+                  Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+                }
+              })
+              .catch((err: any) => console.warn('[Splash] Auto-assign error:', err));
+          }
         }
       }
       

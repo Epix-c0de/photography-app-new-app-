@@ -417,7 +417,6 @@ export const ClientService = {
         `)
         .eq('is_active', true)
         .or('expires_at.is.null,expires_at.gt.' + new Date().toISOString())
-        .order('is_pinned', { ascending: false })
         .order('created_at', { ascending: false });
 
       // Filter by linked admins only
@@ -443,7 +442,6 @@ export const ClientService = {
         .eq('owner_admin_id', adminId)
         .eq('is_active', true)
         .or('expires_at.is.null,expires_at.gt.' + new Date().toISOString())
-        .order('is_pinned', { ascending: false })
         .order('created_at', { ascending: false });
 
       if (error) throw error;
@@ -638,7 +636,7 @@ export const ClientService = {
       let query = supabase
         .from('portfolio_items')
         .select('*')
-        .eq('content_type', contentType)
+        .eq('is_featured', contentType === 'portfolio')
         .in('admin_id', adminIds);
 
       const { data, error } = await query.order('created_at', { ascending: false });

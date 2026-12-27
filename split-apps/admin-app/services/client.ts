@@ -394,13 +394,12 @@ export const ClientService = {
         .from('announcements')
         .select(`
           *,
-          announcement_comments (id, user_id, content, created_at, user_profiles:user_id (id, name, avatar_url)),
+          announcement_comments (id, client_id, comment, created_at, user_profiles:client_id (id, name, avatar_url)),
           announcement_reactions (id, user_id, reaction_emoji),
           user_profiles:owner_admin_id (id, name, avatar_url)
         `)
         .eq('is_active', true)
         .or('expires_at.is.null,expires_at.gt.' + new Date().toISOString())
-        .order('is_pinned', { ascending: false })
         .order('created_at', { ascending: false });
 
       if (error) throw error;
@@ -412,13 +411,12 @@ export const ClientService = {
         .from('announcements')
         .select(`
           *,
-          announcement_comments (id, user_id, content, created_at, user_profiles:user_id (id, name, avatar_url)),
+          announcement_comments (id, client_id, comment, created_at, user_profiles:client_id (id, name, avatar_url)),
           announcement_reactions (id, user_id, reaction_emoji)
         `)
         .eq('owner_admin_id', adminId)
         .eq('is_active', true)
         .or('expires_at.is.null,expires_at.gt.' + new Date().toISOString())
-        .order('is_pinned', { ascending: false })
         .order('created_at', { ascending: false });
 
       if (error) throw error;
@@ -430,7 +428,7 @@ export const ClientService = {
         .from('announcements')
         .select(`
           *,
-          announcement_comments (id, user_id, content, created_at, user_profiles:user_id (id, name, avatar_url)),
+          announcement_comments (id, client_id, comment, created_at, user_profiles:client_id (id, name, avatar_url)),
           announcement_reactions (id, user_id, reaction_emoji),
           user_profiles:owner_admin_id (id, name, avatar_url)
         `)
@@ -456,11 +454,12 @@ export const ClientService = {
       if (clientError) throw clientError;
       if (!client?.id) throw new Error('Client record not found');
 
+      // announcement_comments.client_id references user_profiles.id, not clients.id.
       const { data, error } = await supabase
         .from('announcement_comments')
         .insert({
           announcement_id: announcementId,
-          client_id: client.id,
+          client_id: user.id,
           comment: content
         })
         .select()
@@ -567,7 +566,7 @@ export const ClientService = {
         .from('portfolio_items')
         .select('*')
         .eq('is_active', true)
-        .eq('content_type', contentType)
+        .eq('is_featured', contentType === 'portfolio')
         .order('created_at', { ascending: false });
         
       if (error) throw error;
