@@ -868,10 +868,13 @@ export default function HomeScreen() {
       if (!session.session?.user) {
 
         // If not logged in, only show active content
+        const nowIso = new Date().toISOString();
         const { data, error } = await supabase
           .from('announcements')
           .select('*')
           .eq('is_active', true)
+          .or(`expires_at.is.null,expires_at.gt.${nowIso}`)
+          .or(`scheduled_for.is.null,scheduled_for.lte.${nowIso}`)
           .order('created_at', { ascending: false })
           .limit(8);
 
@@ -913,10 +916,13 @@ export default function HomeScreen() {
         const adminIds = [...new Set((myClients || []).map((c: any) => c.owner_admin_id).filter(Boolean))];
 
         // Build query: announcements from linked admins OR global
+        const annNowIso = new Date().toISOString();
         let annQuery = supabase
           .from('announcements')
           .select('*')
           .eq('is_active', true)
+          .or(`expires_at.is.null,expires_at.gt.${annNowIso}`)
+          .or(`scheduled_for.is.null,scheduled_for.lte.${annNowIso}`)
           .order('created_at', { ascending: false })
           .limit(20);
 

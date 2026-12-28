@@ -17,16 +17,32 @@
       "channel": "preview",
       "android": {
         "buildType": "apk",
-        "gradleCommand": "assembleRelease"
+        "gradleCommand": ":app:assembleRelease"
       },
       "ios": {
         "simulator": true
       }
     },
+    "production-apk": {
+      "channel": "production",
+      "distribution": "internal",
+      "android": {
+        "buildType": "apk",
+        "gradleCommand": ":app:assembleRelease"
+      }
+    },
+    "production-apk-arm64": {
+      "channel": "production",
+      "distribution": "internal",
+      "android": {
+        "buildType": "apk",
+        "gradleCommand": ":app:assembleRelease -PreactNativeArchitectures=arm64-v8a"
+      }
+    },
     "production": {
       "channel": "production",
       "android": {
-        "buildType": "apk"
+        "buildType": "app-bundle"
       }
     }
   },

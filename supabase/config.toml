@@ -388,3 +388,13 @@ s3_region = "env(S3_REGION)"
 s3_access_key = "env(S3_ACCESS_KEY)"
 # Configures AWS_SECRET_ACCESS_KEY for S3 bucket
 s3_secret_key = "env(S3_SECRET_KEY)"
+
+# ---- Epix social OAuth --------------------------------------------------
+# social-callback is reached as a bare browser redirect straight from
+# Facebook/TikTok, so it cannot present a JWT. Ownership is enforced by the
+# HMAC-signed `state` instead — see functions/_shared/oauth-state.ts.
+[functions.social-callback]
+verify_jwt = false
+
+[functions.social-connect]
+verify_jwt = true

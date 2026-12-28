@@ -102,31 +102,33 @@ export default function RoadblockScreen() {
         .eq('user_id', user?.id ?? '');
       const adminIds = [...new Set((myClients || []).map((c: any) => c.owner_admin_id).filter(Boolean))];
 
-      // No linked admins - show empty state
-      if (adminIds.length === 0) {
-        setBtsPosts([]);
-        setAnnouncements([]);
-        setLoading(false);
-        return;
-      }
+      // Users with no assigned photographer still see global content; the
+      // empty `in.()` list would otherwise match nothing at all.
+      const nowIso = new Date().toISOString();
+      const btsScope = adminIds.length > 0
+        ? `created_by.in.(${adminIds.join(',')}),visibility.eq.global`
+        : `visibility.eq.global`;
+      const annScope = adminIds.length > 0
+        ? `owner_admin_id.in.(${adminIds.join(',')}),visibility.eq.global`
+        : `visibility.eq.global`;
 
       const [btsRes, annRes] = await Promise.all([
         supabase
           .from('bts_posts')
           .select('*')
           .eq('is_active', true)
-          .in('created_by', adminIds)
-          .or(`expires_at.is.null,expires_at.gt.${new Date().toISOString()}`)
-          .or(`scheduled_for.is.null,scheduled_for.lte.${new Date().toISOString()}`)
+          .or(btsScope)
+          .or(`expires_at.is.null,expires_at.gt.${nowIso}`)
+          .or(`scheduled_for.is.null,scheduled_for.lte.${nowIso}`)
           .order('created_at', { ascending: false })
           .limit(6),
         supabase
           .from('announcements')
           .select('*')
           .eq('is_active', true)
-          .in('owner_admin_id', adminIds)
-          .or(`expires_at.is.null,expires_at.gt.${new Date().toISOString()}`)
-          .or(`scheduled_for.is.null,scheduled_for.lte.${new Date().toISOString()}`)
+          .or(annScope)
+          .or(`expires_at.is.null,expires_at.gt.${nowIso}`)
+          .or(`scheduled_for.is.null,scheduled_for.lte.${nowIso}`)
           .order('created_at', { ascending: false })
           .limit(4),
       ]);

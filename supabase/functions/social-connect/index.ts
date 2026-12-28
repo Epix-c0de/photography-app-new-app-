@@ -1,10 +1,18 @@
 import { serve } from "https://deno.land/std@0.177.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { isPlatform, signState } from "../_shared/oauth-state.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
 };
+
+function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { ...corsHeaders, "Content-Type": "application/json" },
+  });
+}
 
 serve(async (req) => {
   if (req.method === "OPTIONS") {
@@ -14,33 +22,33 @@ serve(async (req) => {
   try {
     const supabase = createClient(
       Deno.env.get("SUPABASE_URL") ?? "",
-      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? ""
+      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "",
     );
 
-    const { platform } = await req.json();
-
-    // Get current user
+    // The photographer is taken from the bearer token, never from the body —
+    // that is what stops one account authorising a connection for another.
     const authHeader = req.headers.get("Authorization");
-    if (!authHeader) {
-      return new Response(
-        JSON.stringify({ error: "Unauthorized" }),
-        { status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-      );
-    }
+    if (!authHeader) return json({ error: "Unauthorized" }, 401);
 
     const { data: { user }, error: authError } = await supabase.auth.getUser(
-      authHeader.replace("Bearer ", "")
+      authHeader.replace(/^Bearer\s+/i, ""),
     );
+    if (authError || !user) return json({ error: "Unauthorized" }, 401);
 
-    if (authError || !user) {
-      return new Response(
-        JSON.stringify({ error: "Unauthorized" }),
-        { status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-      );
+    let body: { platform?: unknown; client?: unknown } = {};
+    try {
+      body = await req.json();
+    } catch {
+      /* an empty body is fine; platform validation below reports it */
     }
 
-    // Read OAuth credentials from platform_settings
-    const { data: settings } = await supabase
+    if (!isPlatform(body.platform)) return json({ error: "Unsupported platform" }, 400);
+
+    const platform = body.platform;
+    const client = body.client === "web" ? "web" : "app";
+
+    // OAuth credentials are operator-managed rows, not build-time config.
+    const { data: settings, error: settingsError } = await supabase
       .from("platform_settings")
       .select("key, value")
       .in("key", [
@@ -49,65 +57,50 @@ serve(async (req) => {
         "tiktok_client_key",
         "tiktok_client_secret",
       ]);
+    if (settingsError) {
+      console.error("social-connect settings read failed:", settingsError.message);
+      return json({ error: "Unable to read social OAuth settings" }, 500);
+    }
 
     const config: Record<string, string> = {};
-    if (settings) {
-      settings.forEach((s: any) => { config[s.key] = s.value || ""; });
-    }
+    (settings || []).forEach((row) => {
+      if (row.key) config[row.key] = row.value || "";
+    });
 
     const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
     const callbackBase = `${supabaseUrl}/functions/v1/social-callback`;
-    const state = btoa(JSON.stringify({ user_id: user.id, platform }));
+    const state = await signState({ sub: user.id, platform, client });
 
     let authUrl = "";
 
-    if (platform === "instagram") {
-      const fbAppId = config.facebook_app_id;
-      if (!fbAppId) {
-        return new Response(
-          JSON.stringify({ error: "Facebook App ID not configured. Ask admin to set up Social OAuth in settings." }),
-          { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-        );
+    if (platform === "instagram" || platform === "facebook") {
+      if (!config.facebook_app_id) {
+        return json({
+          error: "Facebook App ID not configured. Ask admin to set up Social OAuth in settings.",
+        }, 400);
       }
-      const scopes = "instagram_basic,instagram_content_publish,pages_show_list,pages_read_engagement";
-      authUrl = `https://www.facebook.com/v17.0/dialog/oauth?client_id=${fbAppId}&redirect_uri=${encodeURIComponent(callbackBase)}&scope=${scopes}&state=${state}&response_type=code`;
-    } else if (platform === "facebook") {
-      const fbAppId = config.facebook_app_id;
-      if (!fbAppId) {
-        return new Response(
-          JSON.stringify({ error: "Facebook App ID not configured. Ask admin to set up Social OAuth in settings." }),
-          { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-        );
-      }
-      const scopes = "pages_manage_posts,pages_show_list,pages_read_engagement";
-      authUrl = `https://www.facebook.com/v17.0/dialog/oauth?client_id=${fbAppId}&redirect_uri=${encodeURIComponent(callbackBase)}&scope=${scopes}&state=${state}&response_type=code`;
-    } else if (platform === "tiktok") {
-      const tiktokKey = config.tiktok_client_key;
-      if (!tiktokKey) {
-        return new Response(
-          JSON.stringify({ error: "TikTok Client Key not configured. Ask admin to set up Social OAuth in settings." }),
-          { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-        );
-      }
-      const scopes = "user.info.basic,video.publish";
-      authUrl = `https://www.tiktok.com/v2/auth/authorize/?client_key=${tiktokKey}&redirect_uri=${encodeURIComponent(callbackBase)}&scope=${scopes}&state=${state}&response_type=code`;
+      const scopes = platform === "instagram"
+        ? "instagram_basic,instagram_content_publish,pages_show_list,pages_read_engagement"
+        : "pages_manage_posts,pages_show_list,pages_read_engagement";
+      authUrl =
+        `https://www.facebook.com/v17.0/dialog/oauth?client_id=${config.facebook_app_id}` +
+        `&redirect_uri=${encodeURIComponent(callbackBase)}&scope=${scopes}` +
+        `&state=${encodeURIComponent(state)}&response_type=code`;
     } else {
-      return new Response(
-        JSON.stringify({ error: "Unsupported platform" }),
-        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-      );
+      if (!config.tiktok_client_key) {
+        return json({
+          error: "TikTok Client Key not configured. Ask admin to set up Social OAuth in settings.",
+        }, 400);
+      }
+      authUrl =
+        `https://www.tiktok.com/v2/auth/authorize/?client_key=${config.tiktok_client_key}` +
+        `&redirect_uri=${encodeURIComponent(callbackBase)}&scope=${encodeURIComponent("user.info.basic,video.publish")}` +
+        `&state=${encodeURIComponent(state)}`;
     }
 
-    return new Response(
-      JSON.stringify({ url: authUrl }),
-      { headers: { ...corsHeaders, "Content-Type": "application/json" } }
-    );
-
-  } catch (error) {
+    return json({ url: authUrl });
+  } catch (error: any) {
     console.error("social-connect error:", error);
-    return new Response(
-      JSON.stringify({ error: error.message || "Failed to generate auth URL" }),
-      { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-    );
+    return json({ error: error?.message || "Failed to generate auth URL" }, 500);
   }
 });

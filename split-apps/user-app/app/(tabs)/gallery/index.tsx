@@ -61,6 +61,21 @@ const PADDING = 16;
 const COL_WIDTH = (width - PADDING * 2 - COL_GAP) / 2;
 const LOCAL_UNLOCKED_GALLERY_IDS_KEY = 'local_unlocked_gallery_ids_v1';
 
+function useScreenshotWarning(isPaid: boolean) {
+  useEffect(() => {
+    if (isPaid) return;
+    let sub: { remove: () => void } | undefined;
+    try {
+      sub = ScreenCapture.addScreenshotListener(() => {
+        Alert.alert('Preview only', 'Pay with M-Pesa to get the clean photos.');
+      });
+    } catch {
+      // detection may be unavailable
+    }
+    return () => { sub?.remove(); };
+  }, [isPaid]);
+}
+
 type TabType = 'my-galleries' | 'portfolio' | 'top-rated' | 'unlock';
 type ShareSheetPayload = { title: string; message: string; link: string };
 
@@ -79,6 +94,7 @@ function PhotoCard({ photo, index, onLike, onOpenPhoto, isLiked, showWatermark, 
   } = useBranding();
   const heartScale = useRef(new RNAnimated.Value(0)).current;
   const cardFade = useRef(new RNAnimated.Value(0)).current;
+  const [reveal, setReveal] = useState(false);
 
   useEffect(() => {
     RNAnimated.timing(cardFade, { toValue: 1, duration: 400, delay: index * 80, useNativeDriver: true }).start();
@@ -86,8 +102,8 @@ function PhotoCard({ photo, index, onLike, onOpenPhoto, isLiked, showWatermark, 
 
   const handleLongPress = useCallback(() => {
     if (selectMode) return;
-    if (isGalleryUnpaid) {
-      Alert.alert('Payment Required', 'Please unlock this gallery to view photos without watermarks.');
+    if (isBlurred) {
+      setReveal(true);
       return;
     }
     onLike(photo.id);
@@ -96,7 +112,7 @@ function PhotoCard({ photo, index, onLike, onOpenPhoto, isLiked, showWatermark, 
       RNAnimated.spring(heartScale, { toValue: 1, friction: 3, useNativeDriver: true }),
       RNAnimated.timing(heartScale, { toValue: 0, duration: 600, delay: 400, useNativeDriver: true }),
     ]).start();
-  }, [heartScale, onLike, photo.id, isGalleryUnpaid, selectMode]);
+  }, [heartScale, onLike, photo.id, isBlurred, selectMode]);
 
   const handleOpen = useCallback(() => {
     if (selectMode && onToggleSelect) {
@@ -155,19 +171,21 @@ function PhotoCard({ photo, index, onLike, onOpenPhoto, isLiked, showWatermark, 
     ];
   }, [photo.id]);
 
+  const blurred = !!isBlurred && !reveal;
+
   return (
     <RNAnimated.View style={[styles.photoCard, { opacity: cardFade, transform: [{ scale: isSelected ? 0.95 : 1 }] }]}>
-      <Pressable onPress={handleOpen} onLongPress={handleLongPress}>
+      <Pressable onPress={handleOpen} onLongPress={handleLongPress} onPressOut={() => setReveal(false)} delayLongPress={150}>
         <Image
           source={{ uri: photo.thumbnailUrl || photo.url }}
-          style={[styles.photoImage, { height: imageHeight, backgroundColor: Colors.cardLight }, isBlurred && { opacity: 0.7 }, isSelected && { opacity: 0.6 }]}
+          style={[styles.photoImage, { height: imageHeight, backgroundColor: Colors.cardLight }, blurred && { opacity: 0.7 }, isSelected && { opacity: 0.6 }]}
           contentFit="contain"
           cachePolicy="memory-disk"
           transition={300}
           priority={index < 10 ? "high" : "low" }
-          blurRadius={isBlurred ? 15 : 0}
+          blurRadius={blurred ? 12 : 0}
         />
-        {isBlurred && (
+        {blurred && (
           <View style={styles.blurOverlay}>
             <Lock size={20} color={Colors.white} />
           </View>
@@ -401,7 +419,7 @@ export default function GalleryScreen() {
   const router = useRouter();
   const { user, isDemoMode } = useAuth();
   const { isAssigned, loading: assignmentLoading } = useAssignmentStatus();
-  const { brandName, blockScreenshots, setActiveAdminId, accessCodeLink, shareAppLink, galleryShareLink } = useBranding();
+  const { brandName, setActiveAdminId, accessCodeLink, shareAppLink, galleryShareLink } = useBranding();
   const pathname = usePathname();
   const searchParams = useLocalSearchParams();
   const [activeTab, setActiveTab] = useState<TabType>('my-galleries');
@@ -1562,20 +1580,7 @@ export default function GalleryScreen() {
   }, [selectedGallery?.owner_admin_id, setActiveAdminId]);
 
   const canViewClean = selectedGallery ? (selectedGallery.is_paid || !selectedGallery.is_locked) : false;
-  const shouldProtectScreenshots = !!selectedGallery && blockScreenshots && !canViewClean;
-
-  useEffect(() => {
-    (async () => {
-      try {
-        if (shouldProtectScreenshots) {
-          await ScreenCapture.preventScreenCaptureAsync();
-        } else {
-          await ScreenCapture.allowScreenCaptureAsync();
-        }
-      } catch {
-      }
-    })();
-  }, [shouldProtectScreenshots]);
+  useScreenshotWarning(!selectedGallery || canViewClean);
 
   useEffect(() => {
     if (!selectedGallery) {

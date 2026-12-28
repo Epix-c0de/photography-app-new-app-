@@ -314,11 +314,21 @@ export default function AnnouncementsAllScreen() {
 
       const linkedAdminIds = [...new Set((clientRows || []).map((c: any) => c.owner_admin_id).filter(Boolean))];
 
-      // Fetch announcements - all active ones (RLS allows public read)
+      // Global announcements plus those from photographers this user is
+      // assigned to. Without the scope filter, `assigned_only` rows from
+      // unrelated admins leak into every client's list.
+      const nowIso = new Date().toISOString();
+      const scope = linkedAdminIds.length > 0
+        ? `owner_admin_id.in.(${linkedAdminIds.join(',')}),visibility.eq.global`
+        : `visibility.eq.global`;
+
       const { data, error } = await supabase
         .from('announcements')
         .select('*')
         .eq('is_active', true)
+        .or(scope)
+        .or(`expires_at.is.null,expires_at.gt.${nowIso}`)
+        .or(`scheduled_for.is.null,scheduled_for.lte.${nowIso}`)
         .order('created_at', { ascending: false });
 
       if (error || !data) {

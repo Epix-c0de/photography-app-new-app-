@@ -57,7 +57,8 @@ module.exports = {
         'ACCESS_NETWORK_STATE',
       ],
       package: 'app.rork.epix_visuals_studios_co',
-      enableProguardInReleaseBuilds: false,
+      enableProguardInReleaseBuilds: true,
+      enableShrinkResourcesInReleaseBuilds: true,
       // NOTE: use short names — Expo prepends 'android.intent.action.' /
       // 'android.intent.category.' itself. Full names get doubled and produce
       // invalid intent filters in the manifest.
@@ -157,6 +158,9 @@ module.exports = {
             buildToolsVersion: '34.0.0',
             kotlinVersion: '2.1.20',
             ndkVersion: '26.1.10909125',
+            enableMinifyInReleaseBuilds: true,
+            enableShrinkResourcesInReleaseBuilds: true,
+            useLegacyPackaging: false,
           },
           ios: {
             newArchEnabled: true,
