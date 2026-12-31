@@ -1,0 +1,58 @@
+# Epix overlay — builds backend + frontend from the local Epix fork source
+# (the GHCR images carry upstream code only) and adds the super-admin
+# dashboard and landing page. Selected via COMPOSE_FILE in .env:
+#   COMPOSE_FILE=docker-compose.production.yml:docker-compose.epix.yml
+version: '3.8'
+
+services:
+  backend:
+    image: epix/backend:local
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+
+  frontend:
+    image: epix/frontend:local
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        VITE_API_URL: ${VITE_API_URL:-/api}
+        VITE_SUPABASE_URL: ${PICPEAK_SUPABASE_URL:-}
+        VITE_SUPABASE_ANON_KEY: ${PICPEAK_SUPABASE_ANON_KEY:-}
+
+  landing-page:
+    image: epix/landing-page:local
+    container_name: epix-landing-page
+    build:
+      context: ./landing-page
+      dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_SUPABASE_URL: ${PICPEAK_SUPABASE_URL:-}
+        NEXT_PUBLIC_SUPABASE_ANON_KEY: ${PICPEAK_SUPABASE_ANON_KEY:-}
+        NEXT_PUBLIC_DEV_SUPABASE_REDIRECT_URL: http://192.168.1.246:3100/auth/callback
+    environment:
+      - NODE_ENV=production
+      - PORT=3000
+      - NEXT_PUBLIC_SUPABASE_URL=${PICPEAK_SUPABASE_URL:-}
+      - NEXT_PUBLIC_SUPABASE_ANON_KEY=${PICPEAK_SUPABASE_ANON_KEY:-}
+      - NEXT_PUBLIC_DEV_SUPABASE_REDIRECT_URL=http://192.168.1.246:3100/auth/callback
+    networks:
+      - picpeak-network
+      - default
+    restart: unless-stopped
+
+  super-admin:
+    image: epix/super-admin:local
+    container_name: epix-super-admin
+    build:
+      context: ../super-admin-dashboard
+      dockerfile: Dockerfile
+    environment:
+      PICPEAK_BACKEND_URL: ${PICPEAK_BACKEND_URL:-http://backend:3000}
+    ports:
+      - "3011:3011"
+    networks:
+      - picpeak-network
+      - default
+    restart: unless-stopped
