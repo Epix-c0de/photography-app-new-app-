@@ -27,6 +27,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import Colors from '@/constants/colors';
 import { demoAnnouncements, demoBtsPosts, demoGalleries, demoUnreadNotificationCount } from '@/lib/demo';
 import { supabase } from '@/lib/supabase';
+import { ClientService } from '@/services/client';
 import type { Database } from '@/types/supabase';
 import PaymentModal from '@/components/PaymentModal';
 
@@ -772,74 +773,39 @@ export default function HomeScreen() {
     const limited = unique.slice(0, 10);
     const limitedIds = limited.map((g) => g.id);
 
-    const galleryThumbnailMap = new Map<string, string>();
     const galleryPhotoCountMap = new Map<string, number>();
+    let coverMap: Record<string, { url: string; variant: 'clean' | 'watermarked' }> = {};
     if (limitedIds.length > 0) {
-      const { data: thumbRows, error: thumbError } = await supabase
-        .from('gallery_photos')
-        .select('gallery_id, photo_url, created_at')
-        .in('gallery_id', limitedIds)
-        .not('photo_url', 'is', null)
-        .order('created_at', { ascending: false });
-      if (thumbError) {
-        console.error('[Home] Error loading gallery thumbnails:', thumbError);
+      const [countResult, coversResult] = await Promise.all([
+        supabase
+          .from('gallery_photos')
+          .select('gallery_id')
+          .in('gallery_id', limitedIds),
+        ClientService.gallery.getCovers(limitedIds),
+      ]);
+      if (countResult.error) {
+        console.error('[Home] Error loading gallery photo counts:', countResult.error);
       } else {
-        (thumbRows || []).forEach((row: any) => {
+        (countResult.data || []).forEach((row: any) => {
           galleryPhotoCountMap.set(row.gallery_id, (galleryPhotoCountMap.get(row.gallery_id) || 0) + 1);
-          if (!galleryThumbnailMap.has(row.gallery_id) && row.photo_url) {
-            galleryThumbnailMap.set(row.gallery_id, row.photo_url);
-          }
         });
       }
+      coverMap = coversResult || {};
     }
 
-    const normalizeCoverPath = (urlOrPath: string) => {
-      if (!urlOrPath) return null;
-      if (!urlOrPath.startsWith('http')) return urlOrPath;
-      const publicMarker = '/object/public/client-photos/';
-      const publicIdx = urlOrPath.indexOf(publicMarker);
-      if (publicIdx !== -1) {
-        const tail = urlOrPath.slice(publicIdx + publicMarker.length);
-        return tail.split('?')[0];
-      }
-      const signedMarker = '/object/sign/client-photos/';
-      const signedIdx = urlOrPath.indexOf(signedMarker);
-      if (signedIdx !== -1) {
-        const tail = urlOrPath.slice(signedIdx + signedMarker.length);
-        return tail.split('?')[0];
-      }
-      return null;
-    };
-
-    const coverPaths = limited
-      .map((g) => normalizeCoverPath(galleryThumbnailMap.get(g.id) || g.cover_photo_url || ''))
-      .filter((path): path is string => !!path);
-
-    let signedCoverMap = new Map<string, string>();
-    if (coverPaths.length > 0) {
-      const { data: signedCovers } = await supabase.storage
-        .from('client-photos')
-        .createSignedUrls(coverPaths, 3600);
-      if (signedCovers) {
-        signedCovers.forEach((s: any) => {
-          if (s.path && s.signedUrl) signedCoverMap.set(s.path, s.signedUrl);
-        });
-      }
-    }
-
+    // Server resolves covers: unpaid galleries get watermarked previews only.
     const withSignedCovers = limited.map((g) => {
-      const preferredCover = galleryThumbnailMap.get(g.id) || g.cover_photo_url || '';
-      let coverUrl = preferredCover;
-      if (preferredCover) {
-        const normalized = normalizeCoverPath(preferredCover);
-        if (normalized && signedCoverMap.has(normalized)) {
-          coverUrl = signedCoverMap.get(normalized)!;
-        } else if (!preferredCover.startsWith('http')) {
-          const { data } = supabase.storage.from('client-photos').getPublicUrl(preferredCover);
-          if (data?.publicUrl) coverUrl = data.publicUrl;
-        }
-      }
-      return { ...g, cover_photo_url: coverUrl, photo_count: galleryPhotoCountMap.get(g.id) || 0 };
+      const resolvedCover = coverMap[g.id];
+      const isCleanGallery = g.is_paid === true && g.is_locked === false;
+      const fallbackCover =
+        isCleanGallery && typeof g.cover_photo_url === 'string' && g.cover_photo_url.startsWith('http')
+          ? g.cover_photo_url
+          : null;
+      return {
+        ...g,
+        cover_photo_url: resolvedCover?.url || fallbackCover || '',
+        photo_count: galleryPhotoCountMap.get(g.id) || 0,
+      };
     });
 
     setGalleries(withSignedCovers);

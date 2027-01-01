@@ -1,6 +1,7 @@
 import { useState, useCallback } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from '@/lib/supabase';
+import { ClientService } from '@/services/client';
 import type { Database } from '@/types/supabase';
 
 type GalleryRow = Database['public']['Tables']['galleries']['Row'];
@@ -37,17 +38,6 @@ export function useGalleries({ isDemoMode, userId }: UseGalleriesOptions) {
       await AsyncStorage.setItem(LOCAL_UNLOCKED_GALLERY_IDS_KEY, JSON.stringify([...existing, galleryId]));
     } catch {}
   }, [readLocalUnlockedGalleryIds]);
-
-  const extractStoragePath = useCallback((urlOrPath: string): string | null => {
-    if (!urlOrPath) return null;
-    if (!urlOrPath.startsWith('http')) {
-      const parts = urlOrPath.split('/');
-      if (parts.length > 1) return parts.slice(1).join('/');
-      return urlOrPath;
-    }
-    const match = urlOrPath.match(/\/object\/(?:public|sign|authenticated)\/[^/]+\/(.+?)(?:\?|$)/);
-    return match ? decodeURIComponent(match[1]) : null;
-  }, []);
 
   const fetchGalleries = useCallback(async (
     clientIds: string[],
@@ -120,81 +110,44 @@ export function useGalleries({ isDemoMode, userId }: UseGalleriesOptions) {
     );
 
     const galleryIds = uniqueGalleries.map((g) => g.id);
-    const galleryThumbnailMap = new Map<string, string>();
     const photoCountMap = new Map<string, number>();
+    let coverMap: Record<string, { url: string; variant: 'clean' | 'watermarked' }> = {};
 
     if (galleryIds.length > 0) {
-      const [thumbResult, countResult] = await Promise.all([
-        supabase
-          .from('gallery_photos')
-          .select('gallery_id, photo_url, created_at')
-          .in('gallery_id', galleryIds)
-          .not('photo_url', 'is', null)
-          .order('created_at', { ascending: false }),
+      const [countResult, coversResult] = await Promise.all([
         supabase
           .from('gallery_photos')
           .select('gallery_id')
           .in('gallery_id', galleryIds),
+        ClientService.gallery.getCovers(galleryIds),
       ]);
-
-      if (!thumbResult.error && thumbResult.data) {
-        (thumbResult.data || []).forEach((row: any) => {
-          if (!galleryThumbnailMap.has(row.gallery_id) && row.photo_url) {
-            galleryThumbnailMap.set(row.gallery_id, row.photo_url);
-          }
-        });
-      }
 
       if (!countResult.error && countResult.data) {
         (countResult.data as any[]).forEach((row: any) => {
           photoCountMap.set(row.gallery_id, (photoCountMap.get(row.gallery_id) || 0) + 1);
         });
       }
+      coverMap = coversResult || {};
     }
 
-    // Generate signed URLs for cover photos
-    const coverPaths = uniqueGalleries
-      .map((g) => {
-        const preferredCover = galleryThumbnailMap.get(g.id) || g.cover_photo_url || '';
-        return { id: g.id, raw: preferredCover, path: extractStoragePath(preferredCover) };
-      })
-      .filter((item): item is { id: string; raw: string; path: string } => !!item.path);
-
-    let signedCoverMap = new Map<string, string>();
-    if (coverPaths.length > 0) {
-      try {
-        const paths = coverPaths.map(item => item.path);
-        const { data: signedCovers } = await supabase.storage
-          .from('client-photos')
-          .createSignedUrls(paths, 3600);
-        if (signedCovers) {
-          signedCovers.forEach((s: any) => {
-            if (s.path && s.signedUrl) signedCoverMap.set(s.path, s.signedUrl);
-          });
-        }
-      } catch (e) {
-        console.error('[Galleries] Error creating signed URLs:', e);
-      }
-    }
-
+    // Server resolves covers: unpaid galleries get watermarked previews only.
     const galleriesWithCovers = uniqueGalleries.map((gallery) => {
-      const preferredCover = galleryThumbnailMap.get(gallery.id) || gallery.cover_photo_url || '';
-      let coverUrl = preferredCover;
-      if (preferredCover) {
-        const path = extractStoragePath(preferredCover);
-        if (path && signedCoverMap.has(path)) {
-          coverUrl = signedCoverMap.get(path)!;
-        } else if (!preferredCover.startsWith('http')) {
-          const { data } = supabase.storage.from('client-photos').getPublicUrl(preferredCover);
-          if (data?.publicUrl) coverUrl = data.publicUrl;
-        }
-      }
-      return { ...gallery, cover_photo_url: coverUrl, photo_count: photoCountMap.get(gallery.id) ?? 0 };
+      const resolvedCover = coverMap[gallery.id];
+      const isCleanGallery = gallery.is_paid === true && gallery.is_locked === false;
+      const fallbackCover =
+        isCleanGallery && typeof gallery.cover_photo_url === 'string' && gallery.cover_photo_url.startsWith('http')
+          ? gallery.cover_photo_url
+          : null;
+      return {
+        ...gallery,
+        cover_photo_url: resolvedCover?.url || fallbackCover || '',
+        photo_count: photoCountMap.get(gallery.id) ?? 0,
+      };
     });
 
     setGalleries(galleriesWithCovers);
     setGalleriesLoading(false);
-  }, [isDemoMode, userId, readLocalUnlockedGalleryIds, extractStoragePath]);
+  }, [isDemoMode, userId, readLocalUnlockedGalleryIds]);
 
   return {
     galleries,

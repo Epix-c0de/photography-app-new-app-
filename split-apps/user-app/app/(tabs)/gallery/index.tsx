@@ -117,7 +117,7 @@ function PhotoCard({ photo, index, onLike, onOpenPhoto, isLiked, showWatermark, 
         .eq('id', photo.gallery_id)
         .maybeSingle();
       
-      if (galleryData && !galleryData.is_paid && galleryData.is_locked) {
+      if (galleryData && galleryData.is_paid !== true) {
         Alert.alert('Payment Required', 'Please unlock this gallery to share photos.');
         return;
       }
@@ -136,9 +136,9 @@ function PhotoCard({ photo, index, onLike, onOpenPhoto, isLiked, showWatermark, 
   const aspectRatio = (photo.width ?? 1) / (photo.height ?? 1);
   const imageHeight = COL_WIDTH / aspectRatio;
 
-  // Unpaid galleries: server sends watermarked previews, we add hold-to-preview deterrence
-  // Paid galleries: show clean images normally (DeterredPhoto with isUnpaid=false just renders Image)
-  const isUnpaidPreview = isGalleryUnpaid && photo.variant === 'watermarked';
+  // Server decides what the client may see: watermark previews use hold-to-preview
+  // deterrence, clean images render normally. Blur follows the server-sent variant.
+  const isUnpaidPreview = photo.variant === 'watermarked';
 
   // For paid galleries with watermark enabled, show the branding watermark overlay
   const opacity = Math.max(0, Math.min(100, watermarkOpacity)) / 100;
@@ -930,95 +930,40 @@ export default function GalleryScreen() {
       new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
     );
 
-    const extractStoragePath = (urlOrPath: string): string | null => {
-      if (!urlOrPath) return null;
-      if (!urlOrPath.startsWith('http')) return urlOrPath;
-      const publicMarker = '/object/public/client-photos/';
-      const publicIdx = urlOrPath.indexOf(publicMarker);
-      if (publicIdx !== -1) {
-        const tail = urlOrPath.slice(publicIdx + publicMarker.length);
-        return tail.split('?')[0];
-      }
-      const signedMarker = '/object/sign/client-photos/';
-      const signedIdx = urlOrPath.indexOf(signedMarker);
-      if (signedIdx !== -1) {
-        const tail = urlOrPath.slice(signedIdx + signedMarker.length);
-        return tail.split('?')[0];
-      }
-      return null;
-    };
-
     const galleryIds = uniqueGalleries.map((g) => g.id);
-    const galleryThumbnailMap = new Map<string, string>();
     const photoCountMap = new Map<string, number>();
+    let coverMap: Record<string, { url: string; variant: 'clean' | 'watermarked' }> = {};
     if (galleryIds.length > 0) {
-      const [thumbResult, countResult] = await Promise.all([
-        supabase
-          .from('gallery_photos')
-          .select('gallery_id, photo_url, created_at')
-          .in('gallery_id', galleryIds)
-          .not('photo_url', 'is', null)
-          .order('created_at', { ascending: false }),
+      const [countResult, coversResult] = await Promise.all([
         supabase
           .from('gallery_photos')
           .select('gallery_id')
           .in('gallery_id', galleryIds),
+        ClientService.gallery.getCovers(galleryIds),
       ]);
-
-      if (thumbResult.error) {
-        console.error('Error loading gallery thumbnails:', thumbResult.error);
-      } else {
-        (thumbResult.data || []).forEach((row: any) => {
-          if (!galleryThumbnailMap.has(row.gallery_id) && row.photo_url) {
-            galleryThumbnailMap.set(row.gallery_id, row.photo_url);
-          }
-        });
-      }
 
       if (!countResult.error && countResult.data) {
         (countResult.data as any[]).forEach((row: any) => {
           photoCountMap.set(row.gallery_id, (photoCountMap.get(row.gallery_id) || 0) + 1);
         });
       }
+      coverMap = coversResult || {};
     }
 
-    const coverPaths = uniqueGalleries
-      .map((g) => {
-        const preferredCover = galleryThumbnailMap.get(g.id) || g.cover_photo_url || '';
-        return { id: g.id, raw: preferredCover, path: extractStoragePath(preferredCover) };
-      })
-      .filter((item): item is { id: string; raw: string; path: string } => !!item.path);
-
-    let signedCoverMap = new Map<string, string>();
-    if (coverPaths.length > 0) {
-      try {
-        const paths = coverPaths.map(item => item.path);
-        const { data: signedCovers } = await supabase.storage
-          .from('client-photos')
-          .createSignedUrls(paths, 3600);
-        if (signedCovers) {
-          signedCovers.forEach((s: any) => {
-            if (s.path && s.signedUrl) signedCoverMap.set(s.path, s.signedUrl);
-          });
-        }
-      } catch (e) {
-        console.error('[Gallery] Error creating signed URLs:', e);
-      }
-    }
-
+    // Covers come from the server: unpaid galleries get watermarked previews,
+    // paid+unlocked galleries get clean URLs. Never sign clean storage directly here.
     const galleriesWithCovers = uniqueGalleries.map((gallery) => {
-      const preferredCover = galleryThumbnailMap.get(gallery.id) || gallery.cover_photo_url || '';
-      let coverUrl = preferredCover;
-      if (preferredCover) {
-        const path = extractStoragePath(preferredCover);
-        if (path && signedCoverMap.has(path)) {
-          coverUrl = signedCoverMap.get(path)!;
-        } else if (!preferredCover.startsWith('http')) {
-          const { data } = supabase.storage.from('client-photos').getPublicUrl(preferredCover);
-          if (data?.publicUrl) coverUrl = data.publicUrl;
-        }
-      }
-      return { ...gallery, cover_photo_url: coverUrl, photo_count: photoCountMap.get(gallery.id) ?? 0 };
+      const resolvedCover = coverMap[gallery.id];
+      const isCleanGallery = gallery.is_paid === true && gallery.is_locked === false;
+      const fallbackCover =
+        isCleanGallery && typeof gallery.cover_photo_url === 'string' && gallery.cover_photo_url.startsWith('http')
+          ? gallery.cover_photo_url
+          : null;
+      return {
+        ...gallery,
+        cover_photo_url: resolvedCover?.url || fallbackCover || '',
+        photo_count: photoCountMap.get(gallery.id) ?? 0,
+      };
     });
 
     setGalleries(galleriesWithCovers);
@@ -1074,9 +1019,11 @@ export default function GalleryScreen() {
       ));
 
       if (selectedGallery?.id === paymentGallery.id) {
+        // Changing the gallery object re-runs the photo effect, which refetches
+        // clean signed URLs from the server instead of reusing preview URLs.
         setSelectedGallery(prev => prev ? { ...prev, is_paid: true, is_locked: false } : null);
-        setPhotos(prev => prev.map(p => ({ ...p, variant: 'clean' })));
       }
+      fetchGalleriesRef.current?.({ silent: true });
 
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     }
@@ -1217,6 +1164,13 @@ export default function GalleryScreen() {
   }, []);
 
   const handleDownloadGallery = useCallback(async (gallery: GalleryRow) => {
+    if (gallery.is_paid !== true || gallery.is_locked === true) {
+      Alert.alert('Pay to download', 'Pay to get clean photos you can download.', [
+        { text: 'Not now', style: 'cancel' },
+        { text: 'Pay', onPress: () => handlePayGallery(gallery) },
+      ]);
+      return;
+    }
     if (!FileSystem) {
       Alert.alert('Unavailable', 'Downloads are not available on this platform.');
       return;
@@ -1303,11 +1257,18 @@ export default function GalleryScreen() {
     } catch (error) {
       console.error('Failed to share download link:', error);
     }
-  }, [downloadOnWeb, photos, resolveGalleryLink, selectedGallery?.id]);
+  }, [downloadOnWeb, handlePayGallery, photos, resolveGalleryLink, selectedGallery?.id]);
 
   const handleDownloadFavorites = useCallback(async () => {
     if (favoritesCount === 0) {
       Alert.alert('No Favorites', 'You haven\'t favorited any photos yet. Double-tap a photo to like it.');
+      return;
+    }
+    if (selectedGallery && !canViewClean) {
+      Alert.alert('Pay to download', 'Pay to get clean photos you can download.', [
+        { text: 'Not now', style: 'cancel' },
+        { text: 'Pay', onPress: () => handlePayGallery(selectedGallery) },
+      ]);
       return;
     }
     if (!FileSystem) {
@@ -1371,47 +1332,48 @@ export default function GalleryScreen() {
       console.error('Failed to download favorites:', error);
       Alert.alert('Download Failed', 'Could not save favorites right now.');
     }
-  }, [favoritesCount, photos, likedPhotos, downloadOnWeb]);
+  }, [favoritesCount, photos, likedPhotos, downloadOnWeb, canViewClean, handlePayGallery, selectedGallery]);
 
   const handleOpenPhoto = useCallback((photo: PhotoRow) => {
     setSelectedPhotoItem(photo);
   }, []);
 
   const handleDownloadPhotoItem = useCallback(async (photo: PhotoRow) => {
-    // Resolve the correct download URL via RPC:
-    //   - If photographer allows original downloads → original file
-    //   - Otherwise → optimized 5MB version (max 1920px, high quality)
-    let resolvedUrl: string | null = null;
-
-    if (photo.id && !isDemoMode) {
-      try {
-        const { data, error } = await supabase.rpc('get_photo_download_url' as any, {
-          p_photo_id: photo.id,
-        }) as any;
-        if (!error && data?.success && data?.url) {
-          resolvedUrl = data.url;
-        }
-      } catch (rpcErr) {
-        console.warn('[Download] RPC failed, falling back to stored URL:', rpcErr);
-      }
-    }
-
-    // Fall back to stored URL if RPC failed or in demo mode
-    const sourceUrl = resolvedUrl || photo.url || photo.thumbnailUrl;
-    if (!sourceUrl) {
-      Alert.alert('Unavailable', 'This photo is not available for download yet.');
+    // Unpaid galleries only receive watermarked previews; never save those as a download.
+    if (photo.variant !== 'clean') {
+      Alert.alert('Pay to download', 'Pay to get clean photos you can download.', [
+        { text: 'Not now', style: 'cancel' },
+        { text: 'Pay', onPress: () => { if (selectedGallery) handlePayGallery(selectedGallery); } },
+      ]);
       return;
     }
 
-    // Generate signed URL if it's a storage path (not a full https URL)
-    let downloadUrl = sourceUrl;
-    if (sourceUrl && !sourceUrl.startsWith('http')) {
-      const { data: signedData } = await supabase.storage
-        .from('client-photos')
-        .createSignedUrl(sourceUrl, 3600);
-      if (signedData?.signedUrl) {
-        downloadUrl = signedData.signedUrl;
+    // Resolve the clean download URL via the server:
+    //   - Refuses unpaid/locked galleries (code UNPAID_PREVIEW)
+    //   - If photographer allows original downloads → original file
+    //   - Otherwise → optimized version
+    let resolvedUrl: string | null = null;
+    if (photo.id && !isDemoMode) {
+      try {
+        const result = await ClientService.gallery.getDownloadUrl(photo.id);
+        if (result?.url) resolvedUrl = result.url;
+      } catch (downloadErr: any) {
+        if (downloadErr?.code === 'UNPAID_PREVIEW') {
+          Alert.alert('Pay to download', 'Pay to get clean photos you can download.', [
+            { text: 'Not now', style: 'cancel' },
+            { text: 'Pay', onPress: () => { if (selectedGallery) handlePayGallery(selectedGallery); } },
+          ]);
+          return;
+        }
+        console.warn('[Download] Server download URL failed, falling back to clean URL:', downloadErr);
       }
+    }
+
+    // The clean photo URL is a signed clean URL; previews are never used here.
+    const downloadUrl = resolvedUrl || photo.url || photo.thumbnailUrl;
+    if (!downloadUrl) {
+      Alert.alert('Unavailable', 'This photo is not available for download yet.');
+      return;
     }
 
     if (!FileSystem) {
@@ -1458,7 +1420,7 @@ export default function GalleryScreen() {
       console.error('Failed to download photo:', error);
       Alert.alert('Download Failed', 'Could not save this photo right now.');
     }
-  }, [downloadOnWeb, isDemoMode, selectedGallery?.id, selectedGallery?.name]);
+  }, [downloadOnWeb, handlePayGallery, isDemoMode, selectedGallery]);
 
   const handleSharePhotoItem = useCallback(async () => {
     if (!selectedGallery) return;
@@ -1565,8 +1527,9 @@ export default function GalleryScreen() {
     setActiveAdminId(selectedGallery?.owner_admin_id ?? null);
   }, [selectedGallery?.owner_admin_id, setActiveAdminId]);
 
-  const canViewClean = selectedGallery ? (selectedGallery.is_paid || !selectedGallery.is_locked) : false;
-  const isGalleryUnpaid = !!selectedGallery && !selectedGallery.is_paid && selectedGallery.is_locked;
+  // Must match the server rule in client_gallery_photos: clean only when paid AND unlocked.
+  const canViewClean = selectedGallery ? (selectedGallery.is_paid === true && selectedGallery.is_locked === false) : false;
+  const isGalleryUnpaid = !!selectedGallery && selectedGallery.is_paid !== true;
   const handleScreenshotPayPress = useCallback(() => {
     if (selectedGallery) handlePayGallery(selectedGallery);
   }, [handlePayGallery, selectedGallery]);
@@ -1647,6 +1610,13 @@ export default function GalleryScreen() {
 
   const handleDownloadSelected = useCallback(async () => {
     if (selectedPhotoIds.size === 0 || !selectedGallery) return;
+    if (!canViewClean) {
+      Alert.alert('Pay to download', 'Pay to get clean photos you can download.', [
+        { text: 'Not now', style: 'cancel' },
+        { text: 'Pay', onPress: () => handlePayGallery(selectedGallery) },
+      ]);
+      return;
+    }
     setIsDownloading(true);
     
     // Process downloading
@@ -1683,7 +1653,7 @@ export default function GalleryScreen() {
       setSelectMode(false);
       setSelectedPhotoIds(new Set());
     }
-  }, [selectedPhotoIds, photos, selectedGallery, downloadOnWeb]);
+  }, [selectedPhotoIds, photos, selectedGallery, downloadOnWeb, canViewClean, handlePayGallery]);
 
   // Show loading while assignment status is being determined
   if (!isDemoMode && assignmentLoading) {
@@ -2202,7 +2172,7 @@ export default function GalleryScreen() {
                         showWatermark={!canViewClean}
                         accessCodeLink={accessCodeLink}
                         shareAppLink={galleryShareLink || shareAppLink}
-                        isGalleryUnpaid={!!selectedGallery && !selectedGallery.is_paid && selectedGallery.is_locked}
+                        isGalleryUnpaid={isGalleryUnpaid}
                         selectMode={selectMode}
                         isSelected={selectedPhotoIds.has(item.id)}
                         onToggleSelect={handleToggleSelect}
@@ -2210,7 +2180,7 @@ export default function GalleryScreen() {
                     </View>
                   )}
                   ListFooterComponent={
-                    selectedGallery && !selectedGallery.is_paid && selectedGallery.is_locked ? (
+                    isGalleryUnpaid ? (
                       <View style={styles.payToUnlockContainer}>
                         <LinearGradient
                           colors={['rgba(212,175,55,0.1)', 'rgba(212,175,55,0.02)']}
@@ -2266,7 +2236,7 @@ export default function GalleryScreen() {
             onShare={handleSharePhotoItem}
             isLiked={likedPhotos.has(selectedPhotoItem.id)}
             galleryName={selectedGallery?.name || 'Gallery'}
-            isUnpaid={!!selectedGallery && !selectedGallery.is_paid && selectedGallery.is_locked && selectedPhotoItem.variant === 'watermarked'}
+            isUnpaid={selectedPhotoItem.variant === 'watermarked'}
           />
         )}
       </Modal>

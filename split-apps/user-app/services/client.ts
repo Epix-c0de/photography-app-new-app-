@@ -22,6 +22,32 @@ export type Photo = Database['public']['Tables']['gallery_photos']['Row'] & {
   variant: 'clean' | 'watermarked';
 };
 
+export type GalleryCover = {
+  url: string;
+  variant: 'clean' | 'watermarked';
+};
+
+async function invokeClientGalleryPhotos<T>(body: Record<string, unknown>): Promise<T> {
+  const { data, error } = await supabase.functions.invoke('client_gallery_photos', { body });
+  if (!error) return data as T;
+
+  let message = error.message || 'Unable to load gallery photos';
+  let code = '';
+  try {
+    const context = (error as any).context;
+    if (context && typeof context.json === 'function') {
+      const errorBody = await context.json();
+      if (errorBody?.error) message = errorBody.error;
+      if (errorBody?.code) code = errorBody.code;
+    }
+  } catch {
+    // Ignore response parsing errors and keep the original message.
+  }
+  const wrapped = new Error(message);
+  (wrapped as any).code = code;
+  throw wrapped;
+}
+
 export type Notification = Database['public']['Tables']['notifications']['Row'];
 export type PaymentStatus = Database['public']['Tables']['payments']['Row']['status'];
 export type PortfolioItem = {
@@ -165,89 +191,73 @@ export const ClientService = {
      * Download/View Photos
      * Logic: Allowed ONLY if payment_status = PAID (or gallery is unlocked)
      */
-    getPhotos: async (galleryId: string, options?: { thumbnailsOnly?: boolean }): Promise<Photo[]> => {
+    getPhotos: async (galleryId: string, _options?: { thumbnailsOnly?: boolean }): Promise<Photo[]> => {
       if (await isDemoModeEnabled()) {
         return (demoGalleryPhotosByGalleryId[galleryId] ?? []) as Photo[];
       }
-      // 0. Get Current User
+
       const { data: { user } } = await supabase.auth.getUser();
       if (!user) throw new Error('Not authenticated');
 
-      // 1. Check Gallery Status & Ownership
-      const { data: gallery, error: gError } = await supabase
-        .from('galleries')
-        .select(`
-          *,
-          clients (
-            user_id
-          )
-        `)
-        .eq('id', galleryId)
-        .single();
-        
-      if (gError) throw gError;
-      
-      // Authorization: allow if this user owns the client record OR has unlocked the gallery
-      // @ts-ignore - Supabase join types are complex
-      const clientUserId = gallery.clients?.user_id;
-      if (clientUserId !== user.id) {
-        const { data: unlocked } = await supabase
-          .from('unlocked_galleries')
-          .select('id')
-          .eq('gallery_id', galleryId)
-          .eq('user_id', user.id)
-          .maybeSingle();
-        if (!unlocked) {
-          throw new Error('Unauthorized access to gallery');
-        }
-      }
+      // Server-side enforcement: unpaid/locked galleries only receive signed,
+      // capped, tiled-watermark preview URLs. Clean originals are signed only
+      // for paid + unlocked galleries. See supabase/functions/client_gallery_photos.
+      const response = await invokeClientGalleryPhotos<{
+        variant?: 'clean' | 'watermarked';
+        photos?: Array<Record<string, any>>;
+      }>({ gallery_id: galleryId });
 
-      // 2. Determine Variant
-      // If locked, show watermarked. If unlocked/paid, show clean.
-      const canViewClean = gallery.is_paid && !gallery.is_locked;
-      const variant: 'clean' | 'watermarked' = canViewClean ? 'clean' : 'watermarked';
-
-      const { data: photos, error: pError } = await supabase
-        .from('gallery_photos')
-        .select('*')
-        .eq('gallery_id', galleryId)
-        .order('upload_order', { ascending: true })
-        .order('created_at', { ascending: false });
-
-      if (pError) throw pError;
-
-      // Fix 13: Batch sign all storage paths in a single API call instead of N individual calls
-      const thumbnailsOnly = options?.thumbnailsOnly === true;
-      const storagePaths = photos
-        .filter(p => p.photo_url && !p.photo_url.startsWith('http'))
-        .map(p => p.photo_url);
-
-      const { data: signedUrlResults } = storagePaths.length > 0
-        ? await supabase.storage.from('client-photos').createSignedUrls(storagePaths, 3600)
-        : { data: [] };
-
-      const signedUrlMap = new Map(
-        (signedUrlResults || [])
-          .filter((s: any) => s.signedUrl)
-          .map((s: any) => [s.path, s.signedUrl])
-      );
-
-      const photosWithUrls = photos.map((p) => {
-        const isUrl = (p.photo_url ?? '').startsWith('http');
-        const url = isUrl
-          ? p.photo_url
-          : signedUrlMap.get(p.photo_url)
-            || supabase.storage.from('client-photos').getPublicUrl(p.photo_url).data.publicUrl;
-
+      const photos = Array.isArray(response?.photos) ? response.photos : [];
+      return photos.map((photo) => {
+        const variant: 'clean' | 'watermarked' =
+          photo.variant === 'clean' && response?.variant === 'clean' ? 'clean' : 'watermarked';
+        const url = typeof photo.url === 'string' ? photo.url : '';
+        const thumbnailUrl = typeof photo.thumbnailUrl === 'string' && photo.thumbnailUrl
+          ? photo.thumbnailUrl
+          : url;
         return {
-          ...p,
-          url: url || '',
-          thumbnailUrl: url ? `${url}${url.includes('?') ? '&' : '?'}width=400&quality=60` : '',
-          variant: canViewClean ? ('clean' as const) : ('watermarked' as const),
-        };
+          ...photo,
+          url,
+          thumbnailUrl,
+          variant,
+        } as Photo;
       });
+    },
 
-      return photosWithUrls as Photo[];
+    /**
+     * Resolve cover images server-side. Unpaid galleries receive signed preview
+     * URLs; paid galleries receive signed clean URLs.
+     */
+    getCovers: async (galleryIds: string[]): Promise<Record<string, GalleryCover>> => {
+      const ids = Array.from(new Set((galleryIds || []).filter((id) => typeof id === 'string' && id.length > 0)));
+      if (ids.length === 0) return {};
+      try {
+        const response = await invokeClientGalleryPhotos<{ covers?: Record<string, GalleryCover> }>({
+          action: 'covers',
+          gallery_ids: ids,
+        });
+        return response?.covers && typeof response.covers === 'object' ? response.covers : {};
+      } catch (error) {
+        console.warn('[ClientService] Failed to resolve gallery covers:', error);
+        return {};
+      }
+    },
+
+    /**
+     * Ask the server for a clean download URL. Refuses unpaid/locked galleries
+     * with code UNPAID_PREVIEW instead of ever exposing an original.
+     */
+    getDownloadUrl: async (photoId: string): Promise<{
+      url: string;
+      file_name?: string | null;
+      file_size?: number | null;
+      mime_type?: string | null;
+      is_original?: boolean;
+    }> => {
+      return invokeClientGalleryPhotos({
+        action: 'download',
+        photo_id: photoId,
+      });
     }
   },
 

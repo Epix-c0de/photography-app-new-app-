@@ -14,6 +14,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import Colors from '@/constants/colors';
 import SettingsHeader from '@/components/SettingsHeader';
 import { supabase } from '@/lib/supabase';
+import { ClientService } from '@/services/client';
 
 const { width } = Dimensions.get('window');
 
@@ -67,7 +68,7 @@ export default function Downloads() {
       // Fetch gallery details
       const { data: galleryData, error: galleryError } = await supabase
         .from('galleries')
-        .select('id, name, cover_photo_url, access_code, is_locked')
+        .select('id, name, cover_photo_url, access_code, is_locked, is_paid')
         .in('id', galleryIds);
 
       if (galleryError) {
@@ -100,38 +101,24 @@ export default function Downloads() {
         }
       });
 
-      // Build signed cover URLs
-      const coverPaths: { id: string; path: string }[] = [];
-      (galleryData || []).forEach((g: any) => {
-        if (g.cover_photo_url && !g.cover_photo_url.startsWith('http')) {
-          coverPaths.push({ id: g.id, path: g.cover_photo_url });
-        }
-      });
-
-      const signedCoverMap = new Map<string, string>();
-      if (coverPaths.length > 0) {
-        const paths = coverPaths.map(c => c.path);
-        const { data: signedUrls } = await supabase.storage
-          .from('client-photos')
-          .createSignedUrls(paths, 3600);
-        if (signedUrls) {
-          signedUrls.forEach((s: any) => {
-            if (s.path && s.signedUrl) signedCoverMap.set(s.path, s.signedUrl);
-          });
-        }
-      }
+      // Server resolves covers: unpaid galleries get watermarked previews only.
+      const coverMap = galleryIds.length > 0
+        ? await ClientService.gallery.getCovers(galleryIds)
+        : {};
 
       // Combine everything
       const unlockMap = new Map((unlocked || []).map((u: any) => [u.gallery_id, u.unlocked_at]));
       const result: GalleryItem[] = (galleryData || []).map((g: any) => {
-        let coverUrl = g.cover_photo_url || '';
-        if (coverUrl && !coverUrl.startsWith('http')) {
-          coverUrl = signedCoverMap.get(coverUrl) || coverUrl;
-        }
+        const resolvedCover = coverMap[g.id];
+        const isCleanGallery = g.is_paid === true && g.is_locked === false;
+        const fallbackCover =
+          isCleanGallery && typeof g.cover_photo_url === 'string' && g.cover_photo_url.startsWith('http')
+            ? g.cover_photo_url
+            : null;
         return {
           id: g.id,
           name: g.name || 'Untitled Gallery',
-          cover_photo_url: coverUrl,
+          cover_photo_url: resolvedCover?.url || fallbackCover || '',
           photo_count: countMap.get(g.id) || 0,
           access_code: g.access_code || '',
           is_locked: g.is_locked,
