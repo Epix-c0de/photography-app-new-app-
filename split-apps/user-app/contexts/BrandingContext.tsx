@@ -1,6 +1,5 @@
 import createContextHook from '@nkzw/create-context-hook';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import * as ScreenCapture from 'expo-screen-capture';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/contexts/AuthContext';
 import type { Database } from '@/types/supabase';
@@ -37,7 +36,6 @@ interface BrandingState {
   watermarkPosition: WatermarkPosition;
   embedClientName: boolean;
   embedGalleryCode: boolean;
-  blockScreenshots: boolean;
   shareAppLink: string;
   accessCodeLink: string;
   btsShareLink: string;
@@ -56,7 +54,6 @@ export const DEFAULTS = {
   watermarkPosition: 'center' as WatermarkPosition,
   embedClientName: true,
   embedGalleryCode: true,
-  blockScreenshots: true,
   shareAppLink: '',
   accessCodeLink: '',
   btsShareLink: '',
@@ -281,15 +278,6 @@ export const [BrandingProvider, useBranding] = createContextHook<BrandingState>(
     refresh();
   }, [refresh]);
 
-  useEffect(() => {
-    const enabled = settings?.block_screenshots ?? DEFAULTS.blockScreenshots;
-    if (enabled) {
-      ScreenCapture.preventScreenCaptureAsync().catch(() => {});
-    } else {
-      ScreenCapture.allowScreenCaptureAsync().catch(() => {});
-    }
-  }, [settings?.block_screenshots]);
-
   const derived = useMemo(() => {
     const brandName = settings?.brand_name ?? DEFAULTS.brandName;
     const appDisplayName = settings?.app_display_name ?? DEFAULTS.appDisplayName;
@@ -308,7 +296,6 @@ export const [BrandingProvider, useBranding] = createContextHook<BrandingState>(
       watermarkPosition: settings?.watermark_position ?? DEFAULTS.watermarkPosition,
       embedClientName: settings?.embed_client_name ?? DEFAULTS.embedClientName,
       embedGalleryCode: settings?.embed_gallery_code ?? DEFAULTS.embedGalleryCode,
-      blockScreenshots: settings?.block_screenshots ?? DEFAULTS.blockScreenshots,
       shareAppLink: settings?.share_app_link ?? DEFAULTS.shareAppLink,
       accessCodeLink: settings?.access_code_link ?? DEFAULTS.accessCodeLink,
       btsShareLink: settings?.bts_share_link ?? settings?.share_app_link ?? DEFAULTS.btsShareLink,

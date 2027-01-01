@@ -34,7 +34,6 @@ import Calendar from 'lucide-react-native/dist/esm/icons/calendar';
 import User from 'lucide-react-native/dist/esm/icons/user';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
-import * as ScreenCapture from 'expo-screen-capture';
 import Colors from '@/constants/colors';
 import { supabase } from '@/lib/supabase';
 import type { Database } from '@/types/supabase';
@@ -46,6 +45,7 @@ import { downloadAndCompress } from '@/lib/network-compression';
 import PaymentModal from '@/components/PaymentModal';
 import GalleryShareSheet from '@/components/GalleryShareSheet';
 import ShareGalleryModal from '@/components/ShareGalleryModal';
+import DeterredPhoto from '@/components/DeterredPhoto';
 import { useLocalSearchParams, usePathname, useRouter } from 'expo-router';
 import { galleryTabPressRef } from '../_layout';
 import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -53,6 +53,7 @@ import Animated, { useSharedValue, useAnimatedStyle, withSpring, runOnJS } from 
 
 import { FlashList } from '@shopify/flash-list';
 import { useAssignmentStatus } from '@/hooks/useAssignmentStatus';
+import { useUnpaidGalleryScreenshotListener } from '@/hooks/useUnpaidGalleryScreenshotListener';
 import UnassignedEmptyState from '@/components/UnassignedEmptyState';
 
 const { width, height } = Dimensions.get('window');
@@ -61,21 +62,6 @@ const PADDING = 16;
 const COL_WIDTH = (width - PADDING * 2 - COL_GAP) / 2;
 const LOCAL_UNLOCKED_GALLERY_IDS_KEY = 'local_unlocked_gallery_ids_v1';
 
-function useScreenshotWarning(isPaid: boolean) {
-  useEffect(() => {
-    if (isPaid) return;
-    let sub: { remove: () => void } | undefined;
-    try {
-      sub = ScreenCapture.addScreenshotListener(() => {
-        Alert.alert('Preview only', 'Pay with M-Pesa to get the clean photos.');
-      });
-    } catch {
-      // detection may be unavailable
-    }
-    return () => { sub?.remove(); };
-  }, [isPaid]);
-}
-
 type TabType = 'my-galleries' | 'portfolio' | 'top-rated' | 'unlock';
 type ShareSheetPayload = { title: string; message: string; link: string };
 
@@ -83,7 +69,7 @@ type GalleryRow = Database['public']['Tables']['galleries']['Row'];
 type GalleryRowWithCounts = GalleryRow & { photo_count?: number | null };
 type PhotoRow = ClientPhoto;
 
-function PhotoCard({ photo, index, onLike, onOpenPhoto, isLiked, showWatermark, isBlurred, accessCodeLink, shareAppLink, isGalleryUnpaid, selectMode, isSelected, onToggleSelect }: { photo: PhotoRow; index: number; onLike: (id: string) => void; onOpenPhoto: (photo: PhotoRow) => void; isLiked: boolean; showWatermark: boolean; isBlurred?: boolean; accessCodeLink: string; shareAppLink: string; isGalleryUnpaid?: boolean, selectMode?: boolean, isSelected?: boolean, onToggleSelect?: (id: string) => void }) {
+function PhotoCard({ photo, index, onLike, onOpenPhoto, isLiked, showWatermark, accessCodeLink, shareAppLink, isGalleryUnpaid, selectMode, isSelected, onToggleSelect }: { photo: PhotoRow; index: number; onLike: (id: string) => void; onOpenPhoto: (photo: PhotoRow) => void; isLiked: boolean; showWatermark: boolean; accessCodeLink: string; shareAppLink: string; isGalleryUnpaid?: boolean, selectMode?: boolean, isSelected?: boolean, onToggleSelect?: (id: string) => void }) {
   const {
     brandName,
     watermarkText,
@@ -94,7 +80,6 @@ function PhotoCard({ photo, index, onLike, onOpenPhoto, isLiked, showWatermark, 
   } = useBranding();
   const heartScale = useRef(new RNAnimated.Value(0)).current;
   const cardFade = useRef(new RNAnimated.Value(0)).current;
-  const [reveal, setReveal] = useState(false);
 
   useEffect(() => {
     RNAnimated.timing(cardFade, { toValue: 1, duration: 400, delay: index * 80, useNativeDriver: true }).start();
@@ -102,17 +87,15 @@ function PhotoCard({ photo, index, onLike, onOpenPhoto, isLiked, showWatermark, 
 
   const handleLongPress = useCallback(() => {
     if (selectMode) return;
-    if (isBlurred) {
-      setReveal(true);
-      return;
-    }
+    // Long-press is reserved for hold-to-preview on unpaid galleries
+    if (isGalleryUnpaid) return;
     onLike(photo.id);
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
     RNAnimated.sequence([
       RNAnimated.spring(heartScale, { toValue: 1, friction: 3, useNativeDriver: true }),
       RNAnimated.timing(heartScale, { toValue: 0, duration: 600, delay: 400, useNativeDriver: true }),
     ]).start();
-  }, [heartScale, onLike, photo.id, isBlurred, selectMode]);
+  }, [heartScale, isGalleryUnpaid, onLike, photo.id, selectMode]);
 
   const handleOpen = useCallback(() => {
     if (selectMode && onToggleSelect) {
@@ -152,12 +135,18 @@ function PhotoCard({ photo, index, onLike, onOpenPhoto, isLiked, showWatermark, 
 
   const aspectRatio = (photo.width ?? 1) / (photo.height ?? 1);
   const imageHeight = COL_WIDTH / aspectRatio;
+
+  // Unpaid galleries: server sends watermarked previews, we add hold-to-preview deterrence
+  // Paid galleries: show clean images normally (DeterredPhoto with isUnpaid=false just renders Image)
+  const isUnpaidPreview = isGalleryUnpaid && photo.variant === 'watermarked';
+
+  // For paid galleries with watermark enabled, show the branding watermark overlay
   const opacity = Math.max(0, Math.min(100, watermarkOpacity)) / 100;
   const displayText = (watermarkText || '').trim();
   const fontSize = watermarkSize === 'small' ? 12 : watermarkSize === 'large' ? 22 : 16;
   const rotation = `${-1 * watermarkRotation}deg`;
   const heavyOpacity = isGalleryUnpaid ? Math.max(0.8, opacity) : opacity;
-  const shouldShowWatermark = showWatermark && photo.variant === 'watermarked' && heavyOpacity > 0 && displayText.length > 0;
+  const shouldShowWatermark = showWatermark && photo.variant === 'watermarked' && heavyOpacity > 0 && displayText.length > 0 && !isUnpaidPreview;
 
   const randomPoints = useMemo(() => {
     let hash = 0;
@@ -171,25 +160,20 @@ function PhotoCard({ photo, index, onLike, onOpenPhoto, isLiked, showWatermark, 
     ];
   }, [photo.id]);
 
-  const blurred = !!isBlurred && !reveal;
-
   return (
     <RNAnimated.View style={[styles.photoCard, { opacity: cardFade, transform: [{ scale: isSelected ? 0.95 : 1 }] }]}>
-      <Pressable onPress={handleOpen} onLongPress={handleLongPress} onPressOut={() => setReveal(false)} delayLongPress={150}>
-        <Image
-          source={{ uri: photo.thumbnailUrl || photo.url }}
-          style={[styles.photoImage, { height: imageHeight, backgroundColor: Colors.cardLight }, blurred && { opacity: 0.7 }, isSelected && { opacity: 0.6 }]}
+      <Pressable onPress={handleOpen} onLongPress={handleLongPress} delayLongPress={150}>
+        <DeterredPhoto
+          uri={photo.thumbnailUrl || photo.url}
+          aspectRatio={aspectRatio}
+          isUnpaid={isUnpaidPreview}
+          style={{ height: imageHeight, backgroundColor: Colors.cardLight, borderRadius: 12, overflow: 'hidden' }}
           contentFit="contain"
           cachePolicy="memory-disk"
           transition={300}
-          priority={index < 10 ? "high" : "low" }
-          blurRadius={blurred ? 12 : 0}
+          priority={index < 10 ? 'high' : 'low'}
+          onPress={handleOpen}
         />
-        {blurred && (
-          <View style={styles.blurOverlay}>
-            <Lock size={20} color={Colors.white} />
-          </View>
-        )}
         
         {selectMode && (
           <View style={[styles.selectIndicator, isSelected && styles.selectIndicatorActive]}>
@@ -324,7 +308,7 @@ function PortfolioCard({ item, index, onLike, onPress }: { item: PortfolioItem; 
   );
 }
 
-function FluidPhotoViewer({ photo, onClose, onLike, onDownload, onShare, isLiked, galleryName }: {
+function FluidPhotoViewer({ photo, onClose, onLike, onDownload, onShare, isLiked, galleryName, isUnpaid }: {
   photo: PhotoRow;
   onClose: () => void;
   onLike: (id: string) => void;
@@ -332,6 +316,7 @@ function FluidPhotoViewer({ photo, onClose, onLike, onDownload, onShare, isLiked
   onShare: () => void;
   isLiked: boolean;
   galleryName: string;
+  isUnpaid: boolean;
 }) {
   const translateY = useSharedValue(0);
   const scale = useSharedValue(1);
@@ -366,8 +351,9 @@ function FluidPhotoViewer({ photo, onClose, onLike, onDownload, onShare, isLiked
       <Animated.View style={[StyleSheet.absoluteFillObject, { backgroundColor: 'black' }, backdropStyle]} />
       <GestureDetector gesture={panGesture}>
         <Animated.View style={[{ flex: 1, justifyContent: 'center', alignItems: 'center' }, animatedStyle]}>
-          <Image
-            source={{ uri: photo.url || photo.thumbnailUrl }}
+          <DeterredPhoto
+            uri={photo.url || photo.thumbnailUrl}
+            isUnpaid={isUnpaid}
             style={styles.photoViewerImage}
             contentFit="contain"
           />
@@ -1580,7 +1566,11 @@ export default function GalleryScreen() {
   }, [selectedGallery?.owner_admin_id, setActiveAdminId]);
 
   const canViewClean = selectedGallery ? (selectedGallery.is_paid || !selectedGallery.is_locked) : false;
-  useScreenshotWarning(!selectedGallery || canViewClean);
+  const isGalleryUnpaid = !!selectedGallery && !selectedGallery.is_paid && selectedGallery.is_locked;
+  const handleScreenshotPayPress = useCallback(() => {
+    if (selectedGallery) handlePayGallery(selectedGallery);
+  }, [handlePayGallery, selectedGallery]);
+  useUnpaidGalleryScreenshotListener(isGalleryUnpaid, handleScreenshotPayPress);
 
   useEffect(() => {
     if (!selectedGallery) {
@@ -2210,7 +2200,6 @@ export default function GalleryScreen() {
                         onOpenPhoto={handleOpenPhoto}
                         isLiked={likedPhotos.has(item.id)}
                         showWatermark={!canViewClean}
-                        isBlurred={false}
                         accessCodeLink={accessCodeLink}
                         shareAppLink={galleryShareLink || shareAppLink}
                         isGalleryUnpaid={!!selectedGallery && !selectedGallery.is_paid && selectedGallery.is_locked}
@@ -2277,6 +2266,7 @@ export default function GalleryScreen() {
             onShare={handleSharePhotoItem}
             isLiked={likedPhotos.has(selectedPhotoItem.id)}
             galleryName={selectedGallery?.name || 'Gallery'}
+            isUnpaid={!!selectedGallery && !selectedGallery.is_paid && selectedGallery.is_locked && selectedPhotoItem.variant === 'watermarked'}
           />
         )}
       </Modal>
